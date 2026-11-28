@@ -7,20 +7,23 @@ import java.util.List;
 
 /**
  * BiobuzzRelocalizer
- * Corrects the robot's field X/Y from the hive AprilTags each time the robot shoots.
+ * Corrects the robot's field X/Y from the hive AprilTags while aiming and each time it shoots.
  *
- * Call request() when a shot starts (the gate opens), saying which side the robot is shooting to,
- * and update() every loop after the pose has been updated. While the request is open it waits for
- * the robot to be still, takes several camera frames, and works out where the robot must be from
- * where the tags are (BiobuzzTagMap). Only the four tags of the hive on the shooting side are used.
+ * Call request() when a shot starts (the gate opens) and keepCorrecting() while the driver is
+ * aiming, saying which side the robot is shooting to; requestForced() is the driver's "fix it now"
+ * button. Call update() every loop after the pose has been updated. While a request is open it waits
+ * for the robot to be still, takes several camera frames, and works out where the robot must be from
+ * where the hive (or tags) are (BiobuzzTagMap). Only the hive on the shooting side is used.
  *
  * Safety checks, so a bad reading does nothing instead of moving the robot the wrong way:
  * - The robot must be still.
  * - Tags seen together in one frame must agree on the robot's position, or the frame is skipped
  *   (a hive that is not in its normal up position makes them disagree).
  * - Several frames must agree with each other.
- * - A fix from only one tag may move the robot a little; several agreeing tags may move it more.
- * If any check fails, the position is left alone and the status says why.
+ * - A weak view may only move the robot a little; a good view may move it a long way.
+ * - A large correction is applied only after a second set of frames gives the same answer.
+ * A forced request skips the last two (size) checks. If a check fails, the position is left alone
+ * and the status says why.
  *
  * Only X and Y are corrected. The heading comes from the Pinpoint, and is used to turn a tag's
  * position on the robot into a position on the field.
@@ -56,8 +59,17 @@ public class BiobuzzRelocalizer {
     private double turnRate = 0;   // degrees per second
 
     private String status = "READY";
+    private String lastResult = "none yet";   // how the last finished request ended
+    private long finishedNs = 0;
     private double lastDx = 0;
     private double lastDy = 0;
+
+    // Driver's forced request, and a large correction waiting to be confirmed
+    private boolean forced = false;
+    private boolean forcedSucceeded = false;
+    private boolean pending = false;
+    private double pendingX = 0;
+    private double pendingY = 0;
 
     public BiobuzzRelocalizer(BiobuzzVision vision, BiobuzzAutoDrive drive) {
         this.vision = vision;
@@ -78,7 +90,38 @@ public class BiobuzzRelocalizer {
             status = "NO CAMERA";
             return;
         }
+        // Do not throw away a forced request, or one already collecting for the same side
+        if (active && (forced || side == shootingSide)) return;
+        start(windowSeconds, shootingSide, false);
+    }
+
+    /** Call every loop while the driver is aiming: keeps trying, with a short rest between tries. */
+    public void keepCorrecting(int shootingSide) {
+        if (vision == null || active) return;
+        if (System.nanoTime() - finishedNs < (long) (BiobuzzConstants.CAM_AIM_RELOC_PERIOD_S * 1e9)) return;
+        start(BiobuzzConstants.CAM_WINDOW_S, shootingSide, false);
+    }
+
+    /** The driver's "fix it now": takes the camera's position whatever the size of the correction. */
+    public void requestForced(int shootingSide) {
+        if (vision == null) {
+            status = "NO CAMERA";
+            return;
+        }
+        start(BiobuzzConstants.CAM_FORCE_WINDOW_S, shootingSide, true);
+    }
+
+    /** True once after a forced request has succeeded (for a rumble). */
+    public boolean consumeForcedSuccess() {
+        boolean result = forcedSucceeded;
+        forcedSucceeded = false;
+        return result;
+    }
+
+    private void start(double windowSeconds, int shootingSide, boolean isForced) {
         active = true;
+        forced = isForced;
+        pending = false;
         windowStartNs = System.nanoTime();
         windowNs = (long) (windowSeconds * 1e9);
         side = shootingSide;
@@ -86,6 +129,16 @@ public class BiobuzzRelocalizer {
         fewestTags = 0;
         lastSampleNs = 0;
         status = "LOOKING";
+    }
+
+    /** Ends the request in progress and remembers how it ended. */
+    private void finish(String result) {
+        active = false;
+        forced = false;
+        pending = false;
+        finishedNs = System.nanoTime();
+        status = result;
+        lastResult = result;
     }
 
     public boolean isActive() {
@@ -106,23 +159,26 @@ public class BiobuzzRelocalizer {
         double x = drive.getX();
         double y = drive.getY();
         double h = drive.getHeading();
+        // The camera's own corrections must not look like movement
+        double rawX = drive.getUncorrectedX();
+        double rawY = drive.getUncorrectedY();
 
         // Keep track of how fast the robot is moving and turning
         if (hasPrev) {
             double dt = (now - prevNs) / 1e9;
             if (dt > 0.005) {
-                double spd = Math.hypot(x - prevX, y - prevY) / dt;
+                double spd = Math.hypot(rawX - prevX, rawY - prevY) / dt;
                 double rate = Math.abs(BiobuzzAutoDrive.normalizeDegrees(h - prevHeading)) / dt;
                 speed += 0.3 * (spd - speed);
                 turnRate += 0.3 * (rate - turnRate);
-                prevX = x;
-                prevY = y;
+                prevX = rawX;
+                prevY = rawY;
                 prevHeading = h;
                 prevNs = now;
             }
         } else {
-            prevX = x;
-            prevY = y;
+            prevX = rawX;
+            prevY = rawY;
             prevHeading = h;
             prevNs = now;
             hasPrev = true;
@@ -132,9 +188,11 @@ public class BiobuzzRelocalizer {
 
         // Out of time
         if (now - windowStartNs > windowNs) {
-            active = false;
-            if (!status.startsWith("REJECTED")) {
-                status = count > 0 ? "NO FIX (frames did not settle)" : "NO FIX (no usable tag)";
+            if (status.startsWith("REJECTED")) {
+                finish(status);
+            } else {
+                // Say what it was last waiting on, to help find the problem
+                finish("NO FIX, last: " + status);
             }
             return;
         }
@@ -143,6 +201,8 @@ public class BiobuzzRelocalizer {
         if (speed > BiobuzzConstants.CAM_STILL_SPEED_IN_S
                 || turnRate > BiobuzzConstants.CAM_STILL_TURN_DPS) {
             status = "WAITING (robot moving)";
+            count = 0;          // frames from before and after a move do not mix
+            pending = false;
             return;
         }
 
@@ -213,36 +273,57 @@ public class BiobuzzRelocalizer {
             return;   // keep looking until the window ends
         }
 
-        // Is the correction believable? One tag may only move the robot a little.
+        // Is the correction believable? A weak view may only move the robot a little.
         double jump = Math.hypot(meanX - x, meanY - y);
-        double limit = fewestTags >= 2
-                ? BiobuzzConstants.CAM_MAX_JUMP_IN
-                : BiobuzzConstants.CAM_SINGLE_TAG_MAX_JUMP_IN;
-        active = false;
-        if (jump > limit) {
-            status = String.format("REJECTED (%.1f in off, limit %.0f with %d tag%s)",
-                    jump, limit, fewestTags, fewestTags == 1 ? "" : "s");
-            return;
+        if (!forced) {
+            double limit = fewestTags >= 2
+                    ? BiobuzzConstants.CAM_MAX_JUMP_IN
+                    : BiobuzzConstants.CAM_SINGLE_TAG_MAX_JUMP_IN;
+            if (jump > limit) {
+                finish(String.format("REJECTED (%.1f in off, limit %.0f with %d tag%s)",
+                        jump, limit, fewestTags, fewestTags == 1 ? "" : "s"));
+                return;
+            }
+            // A large correction has to come out the same twice
+            if (jump > BiobuzzConstants.CAM_CONFIRM_JUMP_IN) {
+                boolean confirmed = pending && Math.hypot(meanX - pendingX, meanY - pendingY)
+                        <= BiobuzzConstants.CAM_CONFIRM_AGREE_IN;
+                if (!confirmed) {
+                    if (!pending) windowStartNs = now;   // give the second look its own time
+                    pending = true;
+                    pendingX = meanX;
+                    pendingY = meanY;
+                    count = 0;
+                    status = String.format("CHECKING a %.1f in correction", jump);
+                    return;
+                }
+            }
         }
+        boolean wasForced = forced;
         if (jump < BiobuzzConstants.CAM_MIN_CORRECTION_IN) {
             lastDx = 0;
             lastDy = 0;
-            status = String.format("OK (already within %.1f in)", jump);
+            forcedSucceeded = wasForced;
+            finish(String.format("OK (already within %.1f in)", jump));
             return;
         }
 
-        double newX = x + BiobuzzConstants.CAM_BLEND * (meanX - x);
-        double newY = y + BiobuzzConstants.CAM_BLEND * (meanY - y);
+        // A forced fix takes the whole correction
+        double blend = wasForced ? 1.0 : BiobuzzConstants.CAM_BLEND;
+        double newX = x + blend * (meanX - x);
+        double newY = y + blend * (meanY - y);
         drive.correctPosition(newX, newY);
         lastDx = newX - x;
         lastDy = newY - y;
-        status = String.format("CORRECTED (%.1f, %.1f in, %d tag%s)", lastDx, lastDy,
-                fewestTags, fewestTags == 1 ? "" : "s");
+        forcedSucceeded = wasForced;
+        finish(String.format("CORRECTED (%.1f, %.1f in, %d tag%s%s)", lastDx, lastDy,
+                fewestTags, fewestTags == 1 ? "" : "s", wasForced ? ", forced" : ""));
     }
 
     /** Adds the camera status lines to telemetry (the caller calls telemetry.update()). */
     public void addTelemetry(Telemetry telemetry) {
         telemetry.addData("Camera", status);
+        telemetry.addData("Camera Last Result", lastResult);
         if (vision != null) {
             telemetry.addData("Camera State / Tags", "%s / %s", vision.cameraState(), vision.seenIds());
         }

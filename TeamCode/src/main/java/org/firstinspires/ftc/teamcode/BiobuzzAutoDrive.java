@@ -241,6 +241,13 @@ public class BiobuzzAutoDrive {
     public double getY() { return y; }
     public double getHeading() { return heading; }
 
+    /**
+     * The position without the camera corrections. It only changes when the robot physically moves
+     * (or the pose is reset), so use it to tell whether the robot is moving.
+     */
+    public double getUncorrectedX() { return x - corrX; }
+    public double getUncorrectedY() { return y - corrY; }
+
     /** Adds the current pose to telemetry (the caller calls telemetry.update()). */
     public void addPoseTelemetry() {
         opMode.telemetry.addData("X (in)", "%.1f", x);

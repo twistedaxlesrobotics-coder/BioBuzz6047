@@ -276,8 +276,8 @@ public class BiobuzzSpotAim {
         updateCameraTarget(odometryTarget);
 
         // A camera heading is only good from about where it was measured
-        if (haveCameraTarget && Math.hypot(pose.getX() - seenFromX, pose.getY() - seenFromY)
-                > BiobuzzConstants.CAM_AIM_FORGET_MOVE_IN) {
+        if (haveCameraTarget && Math.hypot(pose.getUncorrectedX() - seenFromX,
+                pose.getUncorrectedY() - seenFromY) > BiobuzzConstants.CAM_AIM_FORGET_MOVE_IN) {
             haveCameraTarget = false;
         }
 
@@ -391,8 +391,8 @@ public class BiobuzzSpotAim {
         haveCameraTarget = true;
         cameraTarget = wanted;
         cameraFromOdometry = difference;
-        seenFromX = pose.getX();
-        seenFromY = pose.getY();
+        seenFromX = pose.getUncorrectedX();
+        seenFromY = pose.getUncorrectedY();
     }
 
     /**

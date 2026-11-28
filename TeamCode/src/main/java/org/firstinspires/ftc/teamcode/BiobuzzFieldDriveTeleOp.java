@@ -41,6 +41,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     BiobuzzVision vision = null;
     BiobuzzRelocalizer relocalizer = null;
     boolean prevGateOpen = false;
+    boolean prevForceButton = false;
 
     // Bumper assist: 0 = off, 1 = left, 2 = right. Aim at the goal by default, or the fixed headings.
     BiobuzzSpotAim spotAim = null;
@@ -137,9 +138,22 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                         relocalizer.request(BiobuzzConstants.CAM_WINDOW_S,
                                 BiobuzzRelocalizer.sideFromBumper(assistSelection));
                     }
+                    // Keep correcting while the driver aims, so the position is right before the shot
+                    if (BiobuzzConstants.CAM_RELOCALIZE_WHILE_AIMING && assistSelection != 0) {
+                        relocalizer.keepCorrecting(BiobuzzRelocalizer.sideFromBumper(assistSelection));
+                    }
+                    // Gamepad 1 A: force a correction from the hive (Start+A, which assigns the
+                    // gamepad, does not count)
+                    if (gamepad1.a && !prevForceButton && !gamepad1.start) {
+                        relocalizer.requestForced(BiobuzzRelocalizer.sideFromBumper(assistSelection));
+                    }
                     relocalizer.update();
+                    if (relocalizer.consumeForcedSuccess()) {
+                        gamepad1.rumbleBlips(3);
+                    }
                 }
                 prevGateOpen = gateOpen;
+                prevForceButton = gamepad1.a;
 
                 // The camera aim needs the recent headings
                 if (spotAim != null) {

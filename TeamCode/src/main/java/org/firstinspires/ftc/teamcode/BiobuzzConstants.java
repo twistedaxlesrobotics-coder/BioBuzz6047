@@ -288,11 +288,34 @@ public class BiobuzzConstants {
     /** The frames must agree to within this (inches) or the fix is thrown out. */
     public static final double CAM_MAX_SPREAD_IN = 2.0;
 
-    /** A correction bigger than this (inches) is rejected as a bad reading. */
-    public static final double CAM_MAX_JUMP_IN = 12.0;
+    /**
+     * With a good view of the hive (two tags' worth or more), a correction bigger than this (inches)
+     * is rejected as a bad reading. Large, because drift is exactly what the camera is there to fix.
+     */
+    public static final double CAM_MAX_JUMP_IN = 48.0;
 
-    /** A fix from only ONE tag is rejected if it moves the robot more than this (inches). */
-    public static final double CAM_SINGLE_TAG_MAX_JUMP_IN = 6.0;
+    /** With a weak view (only one tag's worth), a correction bigger than this (inches) is rejected. */
+    public static final double CAM_SINGLE_TAG_MAX_JUMP_IN = 12.0;
+
+    /**
+     * A correction bigger than CONFIRM_JUMP is only applied after a second set of frames gives the
+     * same position again, within CONFIRM_AGREE (inches).
+     */
+    public static final double CAM_CONFIRM_JUMP_IN = 12.0;
+    public static final double CAM_CONFIRM_AGREE_IN = 3.0;
+
+    /**
+     * Also correct while a bumper is held (aiming), so the position is right before the shot. A new
+     * try starts this long (seconds) after the last one finished.
+     */
+    public static final boolean CAM_RELOCALIZE_WHILE_AIMING = true;
+    public static final double CAM_AIM_RELOC_PERIOD_S = 0.3;
+
+    /**
+     * Gamepad 1 A forces a correction from the hive, whatever its size: use it when the position on
+     * screen is badly wrong, with the robot still and the hive up. It has this long (seconds).
+     */
+    public static final double CAM_FORCE_WINDOW_S = 3.0;
 
     /**
      * Tags seen together in one frame must agree on where the robot is within this (inches), or the
@@ -328,7 +351,7 @@ public class BiobuzzConstants {
     public static final long CAM_AIM_LATENCY_MS = 60;
 
     /** A camera reading that disagrees with the odometry aim by more than this (degrees) is ignored. */
-    public static final double CAM_AIM_MAX_OFFSET_DEG = 20.0;
+    public static final double CAM_AIM_MAX_OFFSET_DEG = 35.0;
 
     /** Fine adjustment of the camera aim for each side (degrees, positive turns right). Tune by shooting. */
     public static final double CAM_AIM_TRIM_LEFT_DEG = 0.0;
