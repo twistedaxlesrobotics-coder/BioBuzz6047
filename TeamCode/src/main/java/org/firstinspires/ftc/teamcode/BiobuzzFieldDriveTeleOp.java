@@ -46,6 +46,10 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     // Shoots by itself once the camera has aimed
     BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
 
+    // Shooter speed from the distance to the target, and the speed currently asked for
+    BiobuzzShooterRpm shooterRpm = new BiobuzzShooterRpm();
+    double shooterTargetRpm = 0.0;
+
     // Why the camera did not start, if it did not
     String cameraError = null;
 
@@ -321,7 +325,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
             boolean autoFiring = autoFire.update(
                     assistSelection,
                     xyAimMode && spotAim != null && spotAim.isCameraAimed(),
-                    robot.isShooterAtSpeed(BiobuzzConstants.getTargetRpm(targetPreset),
+                    robot.isShooterAtSpeed(shooterTargetRpm,
                             BiobuzzConstants.SHOOTER_RPM_TOLERANCE));
 
             // Open the gate while the trigger exceeds the threshold, or while auto fire is shooting
@@ -339,7 +343,11 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 targetPreset = BiobuzzConstants.ShooterPreset.STOP;
             }
 
-            double targetRpm = BiobuzzConstants.getTargetRpm(targetPreset);
+            // With the shooter on, its speed follows the distance to the target on this side
+            double distanceRpm = shooterRpm.update(pose);
+            double targetRpm =
+                    targetPreset == BiobuzzConstants.ShooterPreset.STOP ? 0.0 : distanceRpm;
+            shooterTargetRpm = targetRpm;
             robot.setShooterWheelRpm(targetRpm);
 
             // Apply voltage compensation to shooter PIDF
@@ -388,6 +396,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
             telemetry.addData("Auto Fire", autoFire.getStatus());
 
             telemetry.addData("Shooter Preset", targetPreset);
+            telemetry.addData("Shot Distance", shooterRpm.getNote());
             telemetry.addData("Shooter RPM", "Target: %.0f, Actual: %.0f",
                     targetRpm, robot.getShooterWheelRpm());
             telemetry.addData("Shooter Ready",

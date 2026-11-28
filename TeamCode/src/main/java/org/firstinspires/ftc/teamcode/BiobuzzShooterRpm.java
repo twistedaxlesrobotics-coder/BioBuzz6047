@@ -1,0 +1,55 @@
+package org.firstinspires.ftc.teamcode;
+
+/**
+ * BiobuzzShooterRpm
+ * The shooter speed for the distance to the target, using the odometry position.
+ *
+ * The target is the goal point on the half of the field the robot is on (X of 0 or more is the right
+ * half). At SHOOT_NEAR_DIST_IN or closer the speed is SHOOT_NEAR_RPM, at SHOOT_FAR_DIST_IN or
+ * farther it is SHOOT_FAR_RPM, and in between it changes linearly. If the odometry has failed, the
+ * speed is SHOOT_FALLBACK_RPM.
+ */
+public class BiobuzzShooterRpm {
+
+    private String note = "";
+
+    /** The speed for a distance in inches. */
+    public static double rpmForDistance(double distanceIn) {
+        if (distanceIn <= BiobuzzConstants.SHOOT_NEAR_DIST_IN) {
+            return BiobuzzConstants.SHOOT_NEAR_RPM;
+        }
+        if (distanceIn >= BiobuzzConstants.SHOOT_FAR_DIST_IN) {
+            return BiobuzzConstants.SHOOT_FAR_RPM;
+        }
+        double fraction = (distanceIn - BiobuzzConstants.SHOOT_NEAR_DIST_IN)
+                / (BiobuzzConstants.SHOOT_FAR_DIST_IN - BiobuzzConstants.SHOOT_NEAR_DIST_IN);
+        return BiobuzzConstants.SHOOT_NEAR_RPM
+                + fraction * (BiobuzzConstants.SHOOT_FAR_RPM - BiobuzzConstants.SHOOT_NEAR_RPM);
+    }
+
+    /**
+     * The speed the shooter should run at when it is on. Call every loop after the pose has been
+     * updated. Pass null if there is no odometry.
+     */
+    public double update(BiobuzzAutoDrive pose) {
+        if (pose == null || !pose.isHealthy()) {
+            note = String.format("ODOMETRY FAILED - fixed %.0f rpm", BiobuzzConstants.SHOOT_FALLBACK_RPM);
+            return BiobuzzConstants.SHOOT_FALLBACK_RPM;
+        }
+
+        boolean right = pose.getX() >= 0;
+        double targetX = right ? BiobuzzConstants.GOAL_RIGHT_X : BiobuzzConstants.GOAL_LEFT_X;
+        double targetY = right ? BiobuzzConstants.GOAL_RIGHT_Y : BiobuzzConstants.GOAL_LEFT_Y;
+        double distance = Math.hypot(targetX - pose.getX(), targetY - pose.getY());
+        double rpm = rpmForDistance(distance);
+
+        note = String.format("%.1f in to the %s target = %.0f rpm",
+                distance, right ? "RIGHT" : "LEFT", rpm);
+        return rpm;
+    }
+
+    /** What the last update() worked out, for telemetry. */
+    public String getNote() {
+        return note;
+    }
+}

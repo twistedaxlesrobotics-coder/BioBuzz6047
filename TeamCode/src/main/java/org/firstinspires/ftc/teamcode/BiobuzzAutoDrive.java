@@ -241,6 +241,32 @@ public class BiobuzzAutoDrive {
     public double getY() { return y; }
     public double getHeading() { return heading; }
 
+    // Result of the last "is the Pinpoint answering" check, repeated every half second
+    private boolean pinpointAnswering = false;
+    private long lastHealthCheckNs = 0;
+    private boolean healthChecked = false;
+
+    /**
+     * True while the odometry can be trusted to exist: the Pinpoint answers with its device ID and
+     * the position is a real number that is on the field. It cannot tell if the position has drifted,
+     * or if a pod has stopped counting.
+     */
+    public boolean isHealthy() {
+        long now = System.nanoTime();
+        if (!healthChecked || now - lastHealthCheckNs > 500000000L) {
+            try {
+                pinpointAnswering = pinpoint.getDeviceID() == 1;
+            } catch (Exception e) {
+                pinpointAnswering = false;
+            }
+            lastHealthCheckNs = now;
+            healthChecked = true;
+        }
+        double limit = BiobuzzConstants.ODOMETRY_FIELD_LIMIT_IN;
+        // A NaN position fails these comparisons too
+        return pinpointAnswering && Math.abs(x) <= limit && Math.abs(y) <= limit;
+    }
+
     /**
      * The position without the camera corrections. It only changes when the robot physically moves
      * (or the pose is reset), so use it to tell whether the robot is moving.

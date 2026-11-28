@@ -391,6 +391,26 @@ public class BiobuzzConstants {
     public static final long CAM_FIRE_FRESH_MS = 500;
 
     // =========================================================
+    //  SHOOTER SPEED FROM DISTANCE  (teleop)
+    //  The distance is from the robot's position (odometry) to the goal point on the half of the
+    //  field the robot is on: right half = GOAL_RIGHT, left half = GOAL_LEFT.
+    // =========================================================
+
+    /** At this distance (inches) or closer, run the near speed. */
+    public static final double SHOOT_NEAR_DIST_IN = 28.5;
+    public static final double SHOOT_NEAR_RPM = 2350.0;
+
+    /** At this distance (inches) or farther, run the far speed. In between, the speed is linear. */
+    public static final double SHOOT_FAR_DIST_IN = 42.5;
+    public static final double SHOOT_FAR_RPM = 2600.0;
+
+    /** The speed used if the odometry has failed. */
+    public static final double SHOOT_FALLBACK_RPM = 2350.0;
+
+    /** A position farther than this from the field center in X or Y (inches) is impossible: odometry has failed. */
+    public static final double ODOMETRY_FIELD_LIMIT_IN = 80.0;
+
+    // =========================================================
     //  HELPERS
     // =========================================================
 
