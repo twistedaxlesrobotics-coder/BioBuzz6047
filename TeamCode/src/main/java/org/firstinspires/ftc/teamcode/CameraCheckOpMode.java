@@ -142,6 +142,10 @@ public class CameraCheckOpMode extends LinearOpMode {
                     if (o.cluster) {
                         telemetry.addData(name + " tags found", "%d percent", o.percentFound);
                     }
+                    // How far the camera aim would turn to put this straight behind the shooter
+                    double turn = BiobuzzSpotAim.headingToFace(o.tagRobotX, o.tagRobotY, 0.0, 0.0);
+                    telemetry.addData(name + " aim would turn", "%.1f deg %s",
+                            Math.abs(turn), turn >= 0 ? "RIGHT" : "LEFT");
 
                     if (pose == null) continue;
                     double h = pose.getHeading();

@@ -38,6 +38,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
     BiobuzzHeadingHold headingHold = null;
     int assistSelection = 0;
     boolean prevAimLocked = false;
+    boolean prevCameraLocked = false;
 
     // Aim-at-goal mode for the bumpers (Gamepad 1 D-pad left toggles it). Off = the fixed headings.
     // Needs the Pinpoint pose, so it is null (and the fixed headings are used) if the sensor is
@@ -83,14 +84,19 @@ public class BiobuzzTankDrive extends LinearOpMode {
         }
 
         // The camera is optional: if it is missing, the robot still drives
-        if (pose != null && BiobuzzConstants.CAM_ENABLED_TELEOP) {
+        if (pose != null && (BiobuzzConstants.CAM_ENABLED_TELEOP || BiobuzzConstants.CAM_AIM_ENABLED)) {
             try {
                 vision = new BiobuzzVision(hardwareMap);
-                relocalizer = new BiobuzzRelocalizer(vision, pose);
+                if (BiobuzzConstants.CAM_ENABLED_TELEOP) {
+                    relocalizer = new BiobuzzRelocalizer(vision, pose);
+                }
             } catch (Exception e) {
                 vision = null;
                 relocalizer = null;
             }
+        }
+        if (spotAim != null) {
+            spotAim.setCamera(vision);   // the camera finishes the bumper aim (null = odometry only)
         }
 
         // Start the hub IMU at the heading the auto ended with (or the reset heading)
@@ -161,6 +167,11 @@ public class BiobuzzTankDrive extends LinearOpMode {
                     relocalizer.update();
                 }
                 prevGateOpen = gateOpen;
+
+                // The camera aim needs the recent headings
+                if (spotAim != null) {
+                    spotAim.track();
+                }
             }
 
 
@@ -237,11 +248,16 @@ public class BiobuzzTankDrive extends LinearOpMode {
                     locked = headingHold.isLocked();
                 }
 
-                // Buzz once when the robot is aimed and settled
-                if (locked && !prevAimLocked) {
+                // Buzz when the robot is aimed and settled: two short blips if the camera set the
+                // aim, one longer buzz if it is on odometry (or the fixed heading) only
+                boolean cameraLocked = useSpotAim && spotAim.isCameraLocked();
+                if (cameraLocked && !prevCameraLocked) {
+                    gamepad1.rumbleBlips(2);
+                } else if (locked && !prevAimLocked && !cameraLocked) {
                     gamepad1.rumble(0.6, 0.6, 300);
                 }
                 prevAimLocked = locked;
+                prevCameraLocked = cameraLocked;
             }
 
 

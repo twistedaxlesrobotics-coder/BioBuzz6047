@@ -53,6 +53,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     boolean prevDpadRight = false;
     int assistSelection = 0;
     boolean prevAimLocked = false;
+    boolean prevCameraLocked = false;
 
     @Override
     public void runOpMode() {
@@ -77,14 +78,19 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
         }
 
         // The camera is optional: if it is missing, the robot still drives
-        if (pose != null && BiobuzzConstants.CAM_ENABLED_TELEOP) {
+        if (pose != null && (BiobuzzConstants.CAM_ENABLED_TELEOP || BiobuzzConstants.CAM_AIM_ENABLED)) {
             try {
                 vision = new BiobuzzVision(hardwareMap);
-                relocalizer = new BiobuzzRelocalizer(vision, pose);
+                if (BiobuzzConstants.CAM_ENABLED_TELEOP) {
+                    relocalizer = new BiobuzzRelocalizer(vision, pose);
+                }
             } catch (Exception e) {
                 vision = null;
                 relocalizer = null;
             }
+        }
+        if (spotAim != null) {
+            spotAim.setCamera(vision);   // the camera finishes the bumper aim (null = odometry only)
         }
 
         telemetry.addData("Status", "Initialized");
@@ -134,6 +140,11 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                     relocalizer.update();
                 }
                 prevGateOpen = gateOpen;
+
+                // The camera aim needs the recent headings
+                if (spotAim != null) {
+                    spotAim.track();
+                }
             }
 
             double dt = driveTimer.seconds();
@@ -216,11 +227,16 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                     locked = headingHold.isLocked();
                 }
 
-                // Buzz once when the robot is aimed and settled
-                if (locked && !prevAimLocked) {
+                // Buzz when the robot is aimed and settled: two short blips if the camera set the
+                // aim, one longer buzz if it is on odometry (or the fixed heading) only
+                boolean cameraLocked = xyAimMode && spotAim.isCameraLocked();
+                if (cameraLocked && !prevCameraLocked) {
+                    gamepad1.rumbleBlips(2);
+                } else if (locked && !prevAimLocked && !cameraLocked) {
                     gamepad1.rumble(0.6, 0.6, 300);
                 }
                 prevAimLocked = locked;
+                prevCameraLocked = cameraLocked;
 
                 if (assistActive) {
                     robot.setDrivePower(assistLeft, assistLeft, assistRight, assistRight);

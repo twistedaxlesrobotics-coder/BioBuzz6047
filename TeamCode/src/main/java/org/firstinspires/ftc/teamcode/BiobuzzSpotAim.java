@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
+import java.util.List;
+
 /**
  * BiobuzzSpotAim
  * Non-blocking "aim at a field point" controller for teleop. It can go to a spot first and then
@@ -14,6 +16,14 @@ package org.firstinspires.ftc.teamcode;
  *   aim is recomputed from the live pose, so if the robot is pushed it keeps facing the goal from
  *   wherever it is. It never drives back to the spot.
  * - BLOCKED: the robot could not move toward the spot. Power is zero (brakes) until stop()/start().
+ *
+ * CAMERA STAGE: if a camera is given with setCamera(), the AIM phase starts from the odometry aim
+ * and switches to the camera as soon as it sees the hive on that side (left or right of the field,
+ * from the goal's X). The camera reading gives the heading that puts the hive straight behind the
+ * robot's centerline (the shooter), allowing for where the camera is mounted; the Pinpoint heading
+ * then drives the turn. Each picture is matched with the heading the robot had when it was taken, so
+ * it works while turning. Readings far from the odometry aim are ignored. If the camera sees
+ * nothing, the odometry aim is used. Call track() every loop so the recent headings are known.
  *
  * Field coordinates and heading convention are described in BiobuzzAutoDrive.
  */
@@ -42,12 +52,44 @@ public class BiobuzzSpotAim {
     private boolean aimed = false;
     private long settleStartMs = -1;
 
+    // Camera stage (null = odometry only)
+    private BiobuzzVision vision = null;
+    private boolean haveCameraTarget = false;
+    private double cameraTarget = 0;          // field heading the camera asks for
+    private double cameraFromOdometry = 0;    // camera heading minus odometry heading, for telemetry
+    private double seenFromX = 0, seenFromY = 0;
+    private double lastCamX, lastCamY, lastCamZ;   // to tell a new picture from the same one
+    private long aimStartMs = 0;
+
+    // Recent headings, to find what the heading was when a picture was taken
+    private static final int HISTORY = 128;
+    private final long[] historyNs = new long[HISTORY];
+    private final double[] historyHeading = new double[HISTORY];
+    private int historyNext = 0;
+    private int historyCount = 0;
+
     /** Power to send to the left and right sides of the drivetrain. */
     public double leftPower = 0;
     public double rightPower = 0;
 
     public BiobuzzSpotAim(BiobuzzAutoDrive pose) {
         this.pose = pose;
+    }
+
+    /** Gives the aim a camera for its final stage. Null means odometry only. */
+    public void setCamera(BiobuzzVision vision) {
+        this.vision = vision;
+    }
+
+    /** Call every loop, after the pose has been updated, whether or not the aim is active. */
+    public void track() {
+        if (vision != null) {
+            vision.applyCameraSettings();
+        }
+        historyNs[historyNext] = System.nanoTime();
+        historyHeading[historyNext] = pose.getHeading();
+        historyNext = (historyNext + 1) % HISTORY;
+        if (historyCount < HISTORY) historyCount++;
     }
 
     public void start(double spotX, double spotY, double goalX, double goalY) {
@@ -98,9 +140,18 @@ public class BiobuzzSpotAim {
         relocking = true;
         settleStartMs = -1;
         pivoting = false;
+        resetCameraStage(System.nanoTime() / 1000000L);
 
         leftPower = 0;
         rightPower = 0;
+    }
+
+    private void resetCameraStage(long nowMs) {
+        haveCameraTarget = false;
+        lastCamX = Double.NaN;
+        lastCamY = Double.NaN;
+        lastCamZ = Double.NaN;
+        aimStartMs = nowMs;
     }
 
     public void stop() {
@@ -114,11 +165,19 @@ public class BiobuzzSpotAim {
     /** True once the robot is aimed at the goal and has settled. */
     public boolean isLocked() { return active && phase == Phase.AIM && aimed; }
 
+    /** True once locked on a heading that the camera set. */
+    public boolean isCameraLocked() { return isLocked() && haveCameraTarget; }
+
     public String getStatus() {
         if (!active) return "OFF";
         switch (phase) {
             case APPROACH: return pivoting ? "TURNING TO SPOT" : "DRIVING TO SPOT";
-            case AIM: return aimed ? "LOCKED" : "AIMING";
+            case AIM:
+                if (haveCameraTarget) {
+                    return String.format("%s (camera, %.1f deg from odometry)",
+                            aimed ? "LOCKED" : "AIMING", cameraFromOdometry);
+                }
+                return aimed ? "LOCKED (odometry only)" : "AIMING (odometry)";
             default: return "BLOCKED (release to reset)";
         }
     }
@@ -148,6 +207,7 @@ public class BiobuzzSpotAim {
             relocking = true;
             aimed = false;
             settleStartMs = -1;
+            resetCameraStage(nowMs);
             aim(nowMs);
             return;
         }
@@ -211,8 +271,18 @@ public class BiobuzzSpotAim {
     private void aim(long nowMs) {
         double h = pose.getHeading();
         // The shooter is on the back of the robot, so the back must face the goal
-        double bearing = bearingTo(goalX, goalY);
-        double error = BiobuzzAutoDrive.normalizeDegrees(bearing + 180.0 - h);
+        double odometryTarget = BiobuzzAutoDrive.normalizeDegrees(bearingTo(goalX, goalY) + 180.0);
+
+        updateCameraTarget(odometryTarget);
+
+        // A camera heading is only good from about where it was measured
+        if (haveCameraTarget && Math.hypot(pose.getX() - seenFromX, pose.getY() - seenFromY)
+                > BiobuzzConstants.CAM_AIM_FORGET_MOVE_IN) {
+            haveCameraTarget = false;
+        }
+
+        double target = haveCameraTarget ? cameraTarget : odometryTarget;
+        double error = BiobuzzAutoDrive.normalizeDegrees(target - h);
         double absError = Math.abs(error);
 
         if (relocking) {
@@ -231,10 +301,127 @@ public class BiobuzzSpotAim {
         } else {
             leftPower = 0;
             rightPower = 0;
-            if (settleStartMs >= 0 && nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS) {
+            boolean settled = settleStartMs >= 0
+                    && nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS;
+            // With a camera, give it a moment to see the hive before calling an odometry aim locked
+            boolean waitingForCamera = vision != null && BiobuzzConstants.CAM_AIM_ENABLED
+                    && !haveCameraTarget && nowMs - aimStartMs < BiobuzzConstants.CAM_AIM_FALLBACK_MS;
+            if (settled && !waitingForCamera) {
                 aimed = true;
             }
         }
+    }
+
+    /**
+     * Reads the camera and, if it sees the hive on this side, sets cameraTarget: the heading that
+     * puts the hive straight behind the robot's centerline.
+     */
+    private void updateCameraTarget(double odometryTarget) {
+        if (vision == null || !BiobuzzConstants.CAM_AIM_ENABLED) return;
+
+        int side = goalX < 0 ? BiobuzzRelocalizer.SIDE_LEFT : BiobuzzRelocalizer.SIDE_RIGHT;
+        double trim = goalX < 0
+                ? BiobuzzConstants.CAM_AIM_TRIM_LEFT_DEG : BiobuzzConstants.CAM_AIM_TRIM_RIGHT_DEG;
+        double capturedHeading =
+                headingAt(System.nanoTime() - BiobuzzConstants.CAM_AIM_LATENCY_MS * 1000000L);
+
+        // Of the hives of our color in view, take the one that best agrees with the odometry aim
+        List<BiobuzzVision.Observation> seen = vision.observe();
+        BiobuzzVision.Observation best = null;
+        double bestDifference = Double.MAX_VALUE;
+        for (BiobuzzVision.Observation o : seen) {
+            if (!o.cluster || !BiobuzzRelocalizer.isLearnable(o)) continue;
+            if (o.percentFound < BiobuzzConstants.CAM_MIN_CLUSTER_PERCENT) continue;
+            if (o.range > BiobuzzConstants.CAM_MAX_RANGE_IN) continue;
+            double difference = Math.abs(BiobuzzAutoDrive.normalizeDegrees(
+                    headingToFace(o.tagRobotX, o.tagRobotY, capturedHeading, trim) - odometryTarget));
+            if (difference < bestDifference) {
+                best = o;
+                bestDifference = difference;
+            }
+        }
+
+        double tagX, tagY, camX, camY, camZ;
+        if (best != null) {
+            tagX = best.tagRobotX;
+            tagY = best.tagRobotY;
+            camX = best.camX;
+            camY = best.camY;
+            camZ = best.camZ;
+        } else {
+            // No hive cluster: aim at the middle of this side's single tags, if any are in view
+            int found = 0;
+            tagX = 0;
+            tagY = 0;
+            camX = 0;
+            camY = 0;
+            camZ = 0;
+            for (BiobuzzVision.Observation o : seen) {
+                if (o.cluster
+                        || !BiobuzzRelocalizer.contains(BiobuzzRelocalizer.idsForSide(side), o.id)) continue;
+                if (o.range > BiobuzzConstants.CAM_MAX_RANGE_IN) continue;
+                tagX += o.tagRobotX;
+                tagY += o.tagRobotY;
+                camX += o.camX;
+                camY += o.camY;
+                camZ += o.camZ;
+                found++;
+            }
+            if (found == 0) return;
+            tagX /= found;
+            tagY /= found;
+        }
+
+        // The same picture as last time: keep the heading already worked out from it
+        if (camX == lastCamX && camY == lastCamY && camZ == lastCamZ) return;
+        lastCamX = camX;
+        lastCamY = camY;
+        lastCamZ = camZ;
+
+        double wanted = headingToFace(tagX, tagY, capturedHeading, trim);
+        double difference = BiobuzzAutoDrive.normalizeDegrees(wanted - odometryTarget);
+        if (Math.abs(difference) > BiobuzzConstants.CAM_AIM_MAX_OFFSET_DEG) return;   // wrong hive or bad reading
+
+        // The first time the camera takes over, turn right onto its heading
+        if (!haveCameraTarget) {
+            relocking = true;
+            aimed = false;
+            settleStartMs = -1;
+        }
+        haveCameraTarget = true;
+        cameraTarget = wanted;
+        cameraFromOdometry = difference;
+        seenFromX = pose.getX();
+        seenFromY = pose.getY();
+    }
+
+    /**
+     * The field heading that puts a point straight behind the robot's centerline. The point is given
+     * relative to the robot center (right +, forward +), as seen when the robot had the given heading.
+     */
+    public static double headingToFace(double rightIn, double forwardIn, double heading, double trim) {
+        double angle = Math.toDegrees(Math.atan2(rightIn, forwardIn));   // 0 ahead, + to the right
+        return BiobuzzAutoDrive.normalizeDegrees(
+                heading + BiobuzzAutoDrive.normalizeDegrees(angle - 180.0) + trim);
+    }
+
+    /** The heading the robot had at a time in the recent past, from the headings track() recorded. */
+    private double headingAt(long timeNs) {
+        if (historyCount == 0) return pose.getHeading();
+        int newer = -1;
+        for (int i = 1; i <= historyCount; i++) {
+            int index = (historyNext - i + HISTORY) % HISTORY;
+            if (historyNs[index] <= timeNs) {
+                if (newer < 0) return historyHeading[index];
+                double span = Math.max(1, historyNs[newer] - historyNs[index]);
+                double fraction = (timeNs - historyNs[index]) / span;
+                double change = BiobuzzAutoDrive.normalizeDegrees(
+                        historyHeading[newer] - historyHeading[index]);
+                return BiobuzzAutoDrive.normalizeDegrees(historyHeading[index] + fraction * change);
+            }
+            newer = index;
+        }
+        return historyHeading[newer];   // older than anything kept: use the oldest
     }
 
     /** Turns in place toward zero error. A positive error means turn right: left forward, right back. */

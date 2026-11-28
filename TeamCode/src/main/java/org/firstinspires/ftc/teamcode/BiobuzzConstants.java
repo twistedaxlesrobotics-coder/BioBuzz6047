@@ -311,6 +311,36 @@ public class BiobuzzConstants {
     public static final double CAM_STILL_TURN_DPS = 20.0;
 
     // =========================================================
+    //  CAMERA AIM  (final stage of the bumper aim)
+    //  The aim starts from odometry. As soon as the camera sees the hive on that side, the camera
+    //  sets the heading instead, lining the SHOOTER (robot centerline) up on the hive. The camera's
+    //  3.5 inch offset from the centerline is allowed for by CAM_MOUNT_X_IN.
+    // =========================================================
+
+    /** Turn the camera stage of the aim on or off. Off = odometry only. */
+    public static final boolean CAM_AIM_ENABLED = true;
+
+    /**
+     * How old a camera picture is when the code reads it (milliseconds). Each picture is matched with
+     * the heading the robot had then, so the camera can be used while turning. If the aim overshoots
+     * or wobbles with the camera, tune this.
+     */
+    public static final long CAM_AIM_LATENCY_MS = 60;
+
+    /** A camera reading that disagrees with the odometry aim by more than this (degrees) is ignored. */
+    public static final double CAM_AIM_MAX_OFFSET_DEG = 20.0;
+
+    /** Fine adjustment of the camera aim for each side (degrees, positive turns right). Tune by shooting. */
+    public static final double CAM_AIM_TRIM_LEFT_DEG = 0.0;
+    public static final double CAM_AIM_TRIM_RIGHT_DEG = 0.0;
+
+    /** With no camera reading, "locked" on odometry alone is only reported after this long (milliseconds). */
+    public static final long CAM_AIM_FALLBACK_MS = 500;
+
+    /** The last camera heading is dropped if the robot moves this far (inches) from where it was measured. */
+    public static final double CAM_AIM_FORGET_MOVE_IN = 3.0;
+
+    // =========================================================
     //  HELPERS
     // =========================================================
 
