@@ -17,13 +17,14 @@ import java.util.List;
  *   wherever it is. It never drives back to the spot.
  * - BLOCKED: the robot could not move toward the spot. Power is zero (brakes) until stop()/start().
  *
- * CAMERA STAGE: if a camera is given with setCamera(), the AIM phase starts from the odometry aim
- * and switches to the camera as soon as it sees the hive on that side (left or right of the field,
- * from the goal's X). The camera reading gives the heading that puts the hive straight behind the
- * robot's centerline (the shooter), allowing for where the camera is mounted; the Pinpoint heading
- * then drives the turn. Each picture is matched with the heading the robot had when it was taken, so
- * it works while turning. Readings far from the odometry aim are ignored. If the camera sees
- * nothing, the odometry aim is used. Call track() every loop so the recent headings are known.
+ * CAMERA STAGE: if a camera is given with setCamera(), THE CAMERA HAS PRIORITY. The AIM phase starts
+ * turning from the odometry aim and switches to the camera as soon as it sees the hive on that side
+ * (right or left, from the goal's X; the hive is picked by name). There is no limit on how far the
+ * camera may differ from odometry. The camera reading gives the heading that puts the hive straight
+ * behind the robot's centerline (the shooter), allowing for where the camera is mounted; the
+ * Pinpoint heading then drives the turn. Each picture is matched with the heading the robot had when
+ * it was taken, so it works while turning. If the camera does not see the hive, the odometry aim is
+ * used and getStatus() says why. Call track() every loop so the recent headings are known.
  *
  * Field coordinates and heading convention are described in BiobuzzAutoDrive.
  */
@@ -60,6 +61,8 @@ public class BiobuzzSpotAim {
     private double seenFromX = 0, seenFromY = 0;
     private double lastCamX, lastCamY, lastCamZ;   // to tell a new picture from the same one
     private long aimStartMs = 0;
+    private String cameraNote = "looking";    // what the camera is doing, for telemetry
+    private long lastSeenNs = 0;              // when the camera last saw this side's hive
 
     // Recent headings, to find what the heading was when a picture was taken
     private static final int HISTORY = 128;
@@ -152,6 +155,7 @@ public class BiobuzzSpotAim {
         lastCamY = Double.NaN;
         lastCamZ = Double.NaN;
         aimStartMs = nowMs;
+        cameraNote = "looking";
     }
 
     public void stop() {
@@ -168,16 +172,25 @@ public class BiobuzzSpotAim {
     /** True once locked on a heading that the camera set. */
     public boolean isCameraLocked() { return isLocked() && haveCameraTarget; }
 
+    /**
+     * True only when locked on the camera's heading AND the camera saw the hive within the last
+     * CAM_FIRE_FRESH_MS (not just a remembered heading). Used to allow an automatic shot.
+     */
+    public boolean isCameraAimed() {
+        return isCameraLocked()
+                && System.nanoTime() - lastSeenNs <= BiobuzzConstants.CAM_FIRE_FRESH_MS * 1000000L;
+    }
+
     public String getStatus() {
         if (!active) return "OFF";
         switch (phase) {
             case APPROACH: return pivoting ? "TURNING TO SPOT" : "DRIVING TO SPOT";
             case AIM:
                 if (haveCameraTarget) {
-                    return String.format("%s (camera, %.1f deg from odometry)",
-                            aimed ? "LOCKED" : "AIMING", cameraFromOdometry);
+                    return String.format("%s on CAMERA (%.1f deg from odometry) - %s",
+                            aimed ? "LOCKED" : "AIMING", cameraFromOdometry, cameraNote);
                 }
-                return aimed ? "LOCKED (odometry only)" : "AIMING (odometry)";
+                return (aimed ? "LOCKED" : "AIMING") + " on odometry - camera: " + cameraNote;
             default: return "BLOCKED (release to reset)";
         }
     }
@@ -317,7 +330,14 @@ public class BiobuzzSpotAim {
      * puts the hive straight behind the robot's centerline.
      */
     private void updateCameraTarget(double odometryTarget) {
-        if (vision == null || !BiobuzzConstants.CAM_AIM_ENABLED) return;
+        if (vision == null) {
+            cameraNote = "camera not started";
+            return;
+        }
+        if (!BiobuzzConstants.CAM_AIM_ENABLED) {
+            cameraNote = "camera aim switched off";
+            return;
+        }
 
         int side = goalX < 0 ? BiobuzzRelocalizer.SIDE_LEFT : BiobuzzRelocalizer.SIDE_RIGHT;
         double trim = goalX < 0
@@ -325,29 +345,25 @@ public class BiobuzzSpotAim {
         double capturedHeading =
                 headingAt(System.nanoTime() - BiobuzzConstants.CAM_AIM_LATENCY_MS * 1000000L);
 
-        // Of the hives of our color in view, take the one that best agrees with the odometry aim
+        // This side's hive, picked by name. Any picture of it counts, whatever its distance.
         List<BiobuzzVision.Observation> seen = vision.observe();
         BiobuzzVision.Observation best = null;
-        double bestDifference = Double.MAX_VALUE;
         for (BiobuzzVision.Observation o : seen) {
-            if (!o.cluster || !BiobuzzRelocalizer.isLearnable(o)) continue;
-            if (o.percentFound < BiobuzzConstants.CAM_MIN_CLUSTER_PERCENT) continue;
-            if (o.range > BiobuzzConstants.CAM_MAX_RANGE_IN) continue;
-            double difference = Math.abs(BiobuzzAutoDrive.normalizeDegrees(
-                    headingToFace(o.tagRobotX, o.tagRobotY, capturedHeading, trim) - odometryTarget));
-            if (difference < bestDifference) {
+            if (!o.cluster || !isSideHive(o.key, side == BiobuzzRelocalizer.SIDE_RIGHT)) continue;
+            if (best == null || o.percentFound > best.percentFound) {
                 best = o;
-                bestDifference = difference;
             }
         }
 
         double tagX, tagY, camX, camY, camZ;
+        String seeing;
         if (best != null) {
             tagX = best.tagRobotX;
             tagY = best.tagRobotY;
             camX = best.camX;
             camY = best.camY;
             camZ = best.camZ;
+            seeing = best.key;
         } else {
             // No hive cluster: aim at the middle of this side's single tags, if any are in view
             int found = 0;
@@ -359,7 +375,6 @@ public class BiobuzzSpotAim {
             for (BiobuzzVision.Observation o : seen) {
                 if (o.cluster
                         || !BiobuzzRelocalizer.contains(BiobuzzRelocalizer.idsForSide(side), o.id)) continue;
-                if (o.range > BiobuzzConstants.CAM_MAX_RANGE_IN) continue;
                 tagX += o.tagRobotX;
                 tagY += o.tagRobotY;
                 camX += o.camX;
@@ -367,10 +382,16 @@ public class BiobuzzSpotAim {
                 camZ += o.camZ;
                 found++;
             }
-            if (found == 0) return;
+            if (found == 0) {
+                cameraNote = whyNotSeen(side == BiobuzzRelocalizer.SIDE_RIGHT);
+                return;
+            }
             tagX /= found;
             tagY /= found;
+            seeing = found + " tag(s)";
         }
+        cameraNote = "sees " + seeing;
+        lastSeenNs = System.nanoTime();
 
         // The same picture as last time: keep the heading already worked out from it
         if (camX == lastCamX && camY == lastCamY && camZ == lastCamZ) return;
@@ -380,7 +401,6 @@ public class BiobuzzSpotAim {
 
         double wanted = headingToFace(tagX, tagY, capturedHeading, trim);
         double difference = BiobuzzAutoDrive.normalizeDegrees(wanted - odometryTarget);
-        if (Math.abs(difference) > BiobuzzConstants.CAM_AIM_MAX_OFFSET_DEG) return;   // wrong hive or bad reading
 
         // The first time the camera takes over, turn right onto its heading
         if (!haveCameraTarget) {
@@ -393,6 +413,33 @@ public class BiobuzzSpotAim {
         cameraFromOdometry = difference;
         seenFromX = pose.getUncorrectedX();
         seenFromY = pose.getUncorrectedY();
+    }
+
+    /**
+     * True if a cluster is our alliance's hive on the asked side: the right hive is the one with the
+     * configured name, and the left hive is our other one.
+     */
+    private static boolean isSideHive(String clusterName, boolean right) {
+        String name = lettersOnly(clusterName);
+        if (!name.contains(BiobuzzConstants.ALLIANCE_IS_RED ? "red" : "blue")) return false;
+
+        String rightName = lettersOnly(BiobuzzConstants.ALLIANCE_IS_RED
+                ? BiobuzzConstants.CAM_RED_RIGHT_HIVE_NAME : BiobuzzConstants.CAM_BLUE_RIGHT_HIVE_NAME);
+        if (rightName.isEmpty()) return false;
+        return name.contains(rightName) == right;
+    }
+
+    private static String lettersOnly(String text) {
+        return text == null ? "" : text.toLowerCase().replaceAll("[^a-z]", "");
+    }
+
+    /** Why the camera is not steering, in words, for telemetry. */
+    private String whyNotSeen(boolean right) {
+        String state = vision.cameraState();
+        if (!"STREAMING".equals(state)) return "camera " + state;
+        String ids = vision.seenIds();
+        if ("none".equals(ids)) return "no tags in view";
+        return "sees " + ids + ", not the " + (right ? "right" : "left") + " hive";
     }
 
     /**

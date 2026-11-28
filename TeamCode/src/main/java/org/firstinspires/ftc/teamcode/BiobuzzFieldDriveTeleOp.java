@@ -43,6 +43,9 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     boolean prevGateOpen = false;
     boolean prevForceButton = false;
 
+    // Shoots by itself once the camera has aimed
+    BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
+
     // Bumper assist: 0 = off, 1 = left, 2 = right. Aim at the goal by default, or the fixed headings.
     BiobuzzSpotAim spotAim = null;
     BiobuzzHeadingHold headingHold = new BiobuzzHeadingHold();
@@ -298,7 +301,18 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
 
             // --- Gate Servo Control (Gamepad 1 Right Trigger) ---
 
-            robot.setGate(gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD);
+            // Auto fire: while a bumper is held, shoot by itself once the camera has aimed and the
+            // shooter is at speed
+            boolean autoFiring = autoFire.update(
+                    assistSelection,
+                    xyAimMode && spotAim != null && spotAim.isCameraAimed(),
+                    robot.isShooterAtSpeed(BiobuzzConstants.getTargetRpm(targetPreset),
+                            BiobuzzConstants.SHOOTER_RPM_TOLERANCE));
+
+            // Open the gate while the trigger exceeds the threshold, or while auto fire is shooting
+            boolean gateOpenNow = autoFiring
+                    || gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD;
+            robot.setGate(gateOpenNow);
 
 
             // --- Shooter Control ---
@@ -357,9 +371,8 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                             ? (robot.intakeMotor.getPower() > 0 ? "FORWARD" : "REVERSE")
                             : "STOPPED");
 
-            telemetry.addData("Gate",
-                    gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD
-                            ? "OPEN" : "CLOSED");
+            telemetry.addData("Gate", gateOpenNow ? "OPEN" : "CLOSED");
+            telemetry.addData("Auto Fire", autoFire.getStatus());
 
             telemetry.addData("Shooter Preset", targetPreset);
             telemetry.addData("Shooter RPM", "Target: %.0f, Actual: %.0f",

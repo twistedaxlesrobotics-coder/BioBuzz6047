@@ -340,10 +340,19 @@ public class BiobuzzConstants {
 
     // =========================================================
     //  CAMERA AIM  (final stage of the bumper aim)
-    //  The aim starts from odometry. As soon as the camera sees the hive on that side, the camera
-    //  sets the heading instead, lining the SHOOTER (robot centerline) up on the hive. The camera's
-    //  3.5 inch offset from the centerline is allowed for by CAM_MOUNT_X_IN.
+    //  THE CAMERA HAS PRIORITY. The aim starts turning from odometry, and as soon as the camera sees
+    //  the hive on that side, the camera sets the heading, however far off odometry says it should
+    //  be. It lines the SHOOTER (robot centerline) up on the hive; the camera's 3.5 inch offset from
+    //  the centerline is allowed for by CAM_MOUNT_X_IN.
     // =========================================================
+
+    /**
+     * The name the camera gives the hive on the RIGHT for each alliance (as Camera Check shows it
+     * after "Cluster"). The right bumper aims at that hive; the left bumper aims at the other hive of
+     * our color. Capitals, spaces and punctuation are ignored. Blue is a placeholder.
+     */
+    public static final String CAM_RED_RIGHT_HIVE_NAME = "red audience";
+    public static final String CAM_BLUE_RIGHT_HIVE_NAME = "";
 
     /** Turn the camera stage of the aim on or off. Off = odometry only. */
     public static final boolean CAM_AIM_ENABLED = true;
@@ -355,9 +364,6 @@ public class BiobuzzConstants {
      */
     public static final long CAM_AIM_LATENCY_MS = 60;
 
-    /** A camera reading that disagrees with the odometry aim by more than this (degrees) is ignored. */
-    public static final double CAM_AIM_MAX_OFFSET_DEG = 35.0;
-
     /** Fine adjustment of the camera aim for each side (degrees, positive turns right). Tune by shooting. */
     public static final double CAM_AIM_TRIM_LEFT_DEG = 0.0;
     public static final double CAM_AIM_TRIM_RIGHT_DEG = 0.0;
@@ -365,8 +371,24 @@ public class BiobuzzConstants {
     /** With no camera reading, "locked" on odometry alone is only reported after this long (milliseconds). */
     public static final long CAM_AIM_FALLBACK_MS = 500;
 
-    /** The last camera heading is dropped if the robot moves this far (inches) from where it was measured. */
-    public static final double CAM_AIM_FORGET_MOVE_IN = 3.0;
+    /**
+     * If the camera loses sight of the hive, its last heading is kept until the robot moves this far
+     * (inches) from where it was measured; then the aim goes back to odometry.
+     */
+    public static final double CAM_AIM_FORGET_MOVE_IN = 8.0;
+
+    // =========================================================
+    //  AUTO FIRE  (teleop: shoot by itself once the CAMERA has aimed)
+    // =========================================================
+
+    /** Turn auto fire on or off. */
+    public static final boolean AUTO_FIRE_ENABLED = true;
+
+    /** How long the gate stays open for an automatic shot (milliseconds). */
+    public static final long AUTO_FIRE_MS = 1500;
+
+    /** The camera must have seen the hive this recently (milliseconds) for an automatic shot to start. */
+    public static final long CAM_FIRE_FRESH_MS = 500;
 
     // =========================================================
     //  HELPERS

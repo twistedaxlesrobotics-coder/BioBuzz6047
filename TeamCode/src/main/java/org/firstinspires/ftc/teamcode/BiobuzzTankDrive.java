@@ -54,6 +54,9 @@ public class BiobuzzTankDrive extends LinearOpMode {
     boolean prevGateOpen = false;
     boolean prevForceButton = false;
 
+    // Shoots by itself once the camera has aimed
+    BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
+
     // Field heading for the hold comes from the hub IMU: heading = -yaw + offset (null if no IMU)
     IMU imu = null;
     double imuHeadingOffset = 0.0;
@@ -391,16 +394,18 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
             // --- Gate Servo Control (Gamepad 1 Right Trigger) ---
 
-            // Open the gate while the trigger exceeds the threshold
-            if (gamepad1.right_trigger
-                    > BiobuzzConstants.GATE_TRIGGER_THRESHOLD) {
+            // Auto fire: while a bumper is held, shoot by itself once the camera has aimed and the
+            // shooter is at speed
+            boolean autoFiring = autoFire.update(
+                    assistSelection,
+                    xyAimMode && spotAim != null && spotAim.isCameraAimed(),
+                    robot.isShooterAtSpeed(BiobuzzConstants.getTargetRpm(targetPreset),
+                            BiobuzzConstants.SHOOTER_RPM_TOLERANCE));
 
-                robot.setGate(true);
-
-            } else {
-                // Close the gate when the trigger is released
-                robot.setGate(false);
-            }
+            // Open the gate while the trigger exceeds the threshold, or while auto fire is shooting
+            boolean gateOpenNow = autoFiring
+                    || gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD;
+            robot.setGate(gateOpenNow);
 
 
             // --- Shooter Control ---
@@ -448,10 +453,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
                             : "STOPPED"
             );
 
-            telemetry.addData("Gate",
-                    gamepad1.right_trigger
-                            > BiobuzzConstants.GATE_TRIGGER_THRESHOLD
-                            ? "OPEN" : "CLOSED");
+            telemetry.addData("Gate", gateOpenNow ? "OPEN" : "CLOSED");
+            telemetry.addData("Auto Fire", autoFire.getStatus());
 
             if (pose != null) {
                 pose.addPoseTelemetry();
