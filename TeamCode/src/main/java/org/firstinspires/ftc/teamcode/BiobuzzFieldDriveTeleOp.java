@@ -326,6 +326,11 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 pose.addPoseTelemetry();
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
+                } else if (vision != null) {
+                    telemetry.addData("Camera State / Tags", "%s / %s",
+                            vision.cameraState(), vision.seenIds());
+                } else {
+                    telemetry.addData("Camera", "NOT STARTED (check the name Webcam 1)");
                 }
                 telemetry.addData("Bumper Mode",
                         xyAimMode ? "AIM AT GOAL (field point)" : "FIXED HEADING");

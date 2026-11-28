@@ -189,13 +189,18 @@ public class BiobuzzConstants {
 
     // =========================================================
     //  CAMERA (APRILTAG RELOCALIZATION)
-    //  Each time the robot shoots, the camera looks for a goal tag and corrects the pose X/Y.
-    //  Heading is NOT corrected: the Pinpoint heading is trusted, and one tag gives a noisy heading.
+    //  Relocalization (correcting the pose X/Y from the hive tags) is TURNED OFF: on the robot it
+    //  moved the position far from the truth. The camera is still used for the bumper aim
+    //  (CAM_AIM_ENABLED, below), which does not change the position. Leave these false until
+    //  Camera Check shows a hive's "field position now" staying put as the robot turns and moves.
     // =========================================================
 
-    /** Turn the camera correction on or off in teleop (Field Drive) and in the autos. */
-    public static final boolean CAM_ENABLED_TELEOP = true;
-    public static final boolean CAM_ENABLED_AUTO = true;
+    /**
+     * Turn the camera position correction on or off in teleop (arcade and Field Drive) and in the
+     * autos. False also turns off correcting while aiming and the Gamepad 1 A force button.
+     */
+    public static final boolean CAM_ENABLED_TELEOP = false;
+    public static final boolean CAM_ENABLED_AUTO = false;
 
     /** Name of the webcam in the robot configuration, and the mode it runs in. */
     public static final String CAM_NAME = "Webcam 1";
