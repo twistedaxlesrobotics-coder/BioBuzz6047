@@ -32,8 +32,14 @@ public class BiobuzzShooterRpm {
      * updated. Pass null if there is no odometry.
      */
     public double update(BiobuzzAutoDrive pose) {
-        if (pose == null || !pose.isHealthy()) {
-            note = String.format("ODOMETRY FAILED - fixed %.0f rpm", BiobuzzConstants.SHOOT_FALLBACK_RPM);
+        if (pose == null) {
+            note = String.format("ODOMETRY FAILED (no Pinpoint) - fixed %.0f rpm",
+                    BiobuzzConstants.SHOOT_FALLBACK_RPM);
+            return BiobuzzConstants.SHOOT_FALLBACK_RPM;
+        }
+        if (!pose.isHealthy()) {
+            note = String.format("ODOMETRY FAILED (position %.0f, %.0f is off the field) - fixed %.0f rpm",
+                    pose.getX(), pose.getY(), BiobuzzConstants.SHOOT_FALLBACK_RPM);
             return BiobuzzConstants.SHOOT_FALLBACK_RPM;
         }
 
