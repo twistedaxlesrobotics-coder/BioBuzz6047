@@ -4,6 +4,7 @@ import android.util.Size;
 
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.ExposureControl;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.GainControl;
@@ -162,6 +163,41 @@ public class BiobuzzVision {
 
     public String cameraState() {
         return String.valueOf(portal.getCameraState());
+    }
+
+    /**
+     * Adds two telemetry lines: CAMERA says whether the camera is working (even with no tag in
+     * view), and APRILTAGS says which tags it sees. Pass vision = null if the camera never started,
+     * with the reason in startError if one is known.
+     */
+    public static void addStatusTelemetry(Telemetry telemetry, BiobuzzVision vision, String startError) {
+        String camera;
+        String tags = "(camera not working)";
+
+        if (vision == null) {
+            camera = "NOT WORKING - did not start"
+                    + (startError == null ? "" : ": " + startError);
+        } else {
+            VisionPortal.CameraState state = vision.portal.getCameraState();
+            String stateName = String.valueOf(state);
+            float picturesPerSecond = vision.portal.getFps();
+
+            if (state == VisionPortal.CameraState.STREAMING && picturesPerSecond > 0) {
+                camera = String.format("WORKING (%.0f pictures per second)", picturesPerSecond);
+                String ids = vision.seenIds();
+                tags = "none".equals(ids) ? "NONE in view" : "SEES " + ids;
+            } else if (state == VisionPortal.CameraState.STREAMING) {
+                camera = "NOT WORKING - on, but no pictures arriving";
+            } else if (stateName.startsWith("OPENING") || stateName.startsWith("STARTING")
+                    || stateName.endsWith("READY")) {
+                camera = "STARTING (" + stateName + ")";
+            } else {
+                camera = "NOT WORKING (" + stateName + ")";
+            }
+        }
+
+        telemetry.addData("CAMERA", camera);
+        telemetry.addData("APRILTAGS", tags);
     }
 
     public void close() {

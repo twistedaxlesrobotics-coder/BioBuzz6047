@@ -85,6 +85,9 @@ public class CameraCheckOpMode extends LinearOpMode {
 
         while (opModeIsActive()) {
 
+            // First two lines: is the camera working, and which tags does it see
+            BiobuzzVision.addStatusTelemetry(telemetry, vision, visionError);
+
             if (pose != null) {
                 if (gamepad1.a && !prevA) {
                     pose.setStartPose(PoseStore.RESET_X, PoseStore.RESET_Y, PoseStore.RESET_HEADING);
@@ -129,8 +132,6 @@ public class CameraCheckOpMode extends LinearOpMode {
             if (vision == null) {
                 telemetry.addData("Camera", "not available");
             } else {
-                telemetry.addData("Camera State", vision.cameraState());
-                telemetry.addData("Tags Seen", vision.seenIds());
 
                 List<BiobuzzVision.Observation> seen = vision.observe();
                 boolean holdingB = gamepad1.b;

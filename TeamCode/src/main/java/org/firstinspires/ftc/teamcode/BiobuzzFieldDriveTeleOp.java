@@ -46,6 +46,9 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     // Shoots by itself once the camera has aimed
     BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
 
+    // Why the camera did not start, if it did not
+    String cameraError = null;
+
     // Bumper assist: 0 = off, 1 = left, 2 = right. Aim at the goal by default, or the fixed headings.
     BiobuzzSpotAim spotAim = null;
     BiobuzzHeadingHold headingHold = new BiobuzzHeadingHold();
@@ -91,18 +94,30 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
             } catch (Exception e) {
                 vision = null;
                 relocalizer = null;
+                cameraError = e.getMessage();
             }
+        }
+        if (pose == null) {
+            cameraError = "the Pinpoint was not found";
         }
         if (spotAim != null) {
             spotAim.setCamera(vision);   // the camera finishes the bumper aim (null = odometry only)
         }
 
-        telemetry.addData("Status", "Initialized");
-        telemetry.addData("Drive Mode", "Field Drive");
-        if (pose == null) {
-            telemetry.addData("ERROR", "Pinpoint not found - drivetrain off. Use Biobuzz Arcade Drive.");
+        // While waiting for START, keep showing whether the camera is working
+        while (opModeInInit()) {
+            if (vision != null) {
+                vision.applyCameraSettings();
+            }
+            BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
+            telemetry.addData("Status", "Initialized");
+            telemetry.addData("Drive Mode", "Field Drive");
+            if (pose == null) {
+                telemetry.addData("ERROR", "Pinpoint not found - drivetrain off. Use Biobuzz Arcade Drive.");
+            }
+            telemetry.update();
+            sleep(50);
         }
-        telemetry.update();
 
         waitForStart();
         driveTimer.reset();
@@ -333,6 +348,9 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
 
             // --- Telemetry ---
 
+            // First two lines: is the camera working, and which tags does it see
+            BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
+
             telemetry.addData("Drive Mode",
                     headingArcade ? "HEADING + DRIVE" : "POINT AND GO");
 
@@ -340,11 +358,6 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 pose.addPoseTelemetry();
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
-                } else if (vision != null) {
-                    telemetry.addData("Camera State / Tags", "%s / %s",
-                            vision.cameraState(), vision.seenIds());
-                } else {
-                    telemetry.addData("Camera", "NOT STARTED (check the name Webcam 1)");
                 }
                 telemetry.addData("Bumper Mode",
                         xyAimMode ? "AIM AT GOAL (field point)" : "FIXED HEADING");

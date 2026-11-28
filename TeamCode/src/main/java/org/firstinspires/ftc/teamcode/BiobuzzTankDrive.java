@@ -57,6 +57,9 @@ public class BiobuzzTankDrive extends LinearOpMode {
     // Shoots by itself once the camera has aimed
     BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
 
+    // Why the camera did not start, if it did not
+    String cameraError = null;
+
     // Field heading for the hold comes from the hub IMU: heading = -yaw + offset (null if no IMU)
     IMU imu = null;
     double imuHeadingOffset = 0.0;
@@ -97,7 +100,11 @@ public class BiobuzzTankDrive extends LinearOpMode {
             } catch (Exception e) {
                 vision = null;
                 relocalizer = null;
+                cameraError = e.getMessage();
             }
+        }
+        if (pose == null) {
+            cameraError = "the Pinpoint was not found";
         }
         if (spotAim != null) {
             spotAim.setCamera(vision);   // the camera finishes the bumper aim (null = odometry only)
@@ -117,9 +124,17 @@ public class BiobuzzTankDrive extends LinearOpMode {
             headingHold = null;
         }
 
-        telemetry.addData("Status", "Initialized");
-        telemetry.addData("Drive Mode", "Arcade");
-        telemetry.update();
+        // While waiting for START, keep showing whether the camera is working
+        while (opModeInInit()) {
+            if (vision != null) {
+                vision.applyCameraSettings();
+            }
+            BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
+            telemetry.addData("Status", "Initialized");
+            telemetry.addData("Drive Mode", "Arcade");
+            telemetry.update();
+            sleep(50);
+        }
 
         // Wait for the driver to press PLAY
         waitForStart();
@@ -435,6 +450,9 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
             // --- Telemetry ---
 
+            // First two lines: is the camera working, and which tags does it see
+            BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
+
             telemetry.addData("Drive Mode", "Arcade");
             telemetry.addData(
                     "Orientation",
@@ -460,11 +478,6 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 pose.addPoseTelemetry();
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
-                } else if (vision != null) {
-                    telemetry.addData("Camera State / Tags", "%s / %s",
-                            vision.cameraState(), vision.seenIds());
-                } else {
-                    telemetry.addData("Camera", "NOT STARTED (check the name Webcam 1)");
                 }
                 telemetry.addData("Bumper Mode",
                         xyAimMode ? "AIM AT GOAL (field point)" : "FIXED HEADING");
