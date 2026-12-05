@@ -345,52 +345,28 @@ public class BiobuzzSpotAim {
         double capturedHeading =
                 headingAt(System.nanoTime() - BiobuzzConstants.CAM_AIM_LATENCY_MS * 1000000L);
 
-        // This side's hive, picked by name. Any picture of it counts, whatever its distance.
+        // This alliance's hive on this side, picked by its exact name. Any picture of it counts,
+        // whatever its distance. BIOBUZZ has no single tags, only clusters.
+        boolean right = side == BiobuzzRelocalizer.SIDE_RIGHT;
         List<BiobuzzVision.Observation> seen = vision.observe();
         BiobuzzVision.Observation best = null;
         for (BiobuzzVision.Observation o : seen) {
-            if (!o.cluster || !isSideHive(o.key, side == BiobuzzRelocalizer.SIDE_RIGHT)) continue;
+            if (!o.cluster || !isSideHive(o.key, right)) continue;
             if (best == null || o.percentFound > best.percentFound) {
                 best = o;
             }
         }
-
-        double tagX, tagY, camX, camY, camZ;
-        String seeing;
-        if (best != null) {
-            tagX = best.tagRobotX;
-            tagY = best.tagRobotY;
-            camX = best.camX;
-            camY = best.camY;
-            camZ = best.camZ;
-            seeing = best.key;
-        } else {
-            // No hive cluster: aim at the middle of this side's single tags, if any are in view
-            int found = 0;
-            tagX = 0;
-            tagY = 0;
-            camX = 0;
-            camY = 0;
-            camZ = 0;
-            for (BiobuzzVision.Observation o : seen) {
-                if (o.cluster
-                        || !BiobuzzRelocalizer.contains(BiobuzzRelocalizer.idsForSide(side), o.id)) continue;
-                tagX += o.tagRobotX;
-                tagY += o.tagRobotY;
-                camX += o.camX;
-                camY += o.camY;
-                camZ += o.camZ;
-                found++;
-            }
-            if (found == 0) {
-                cameraNote = whyNotSeen(side == BiobuzzRelocalizer.SIDE_RIGHT);
-                return;
-            }
-            tagX /= found;
-            tagY /= found;
-            seeing = found + " tag(s)";
+        if (best == null) {
+            cameraNote = whyNotSeen(right);
+            return;
         }
-        cameraNote = "sees " + seeing;
+
+        double tagX = best.tagRobotX;
+        double tagY = best.tagRobotY;
+        double camX = best.camX;
+        double camY = best.camY;
+        double camZ = best.camZ;
+        cameraNote = "sees " + best.key;
         lastSeenNs = System.nanoTime();
 
         // The same picture as last time: keep the heading already worked out from it
@@ -415,18 +391,21 @@ public class BiobuzzSpotAim {
         seenFromY = pose.getUncorrectedY();
     }
 
+    /** The name the SDK gives the current alliance's hive on the asked side. */
+    private static String expectedHiveName(boolean right) {
+        if (BiobuzzAlliance.isRed()) {
+            return right ? BiobuzzConstants.CAM_RED_RIGHT_HIVE_NAME : BiobuzzConstants.CAM_RED_LEFT_HIVE_NAME;
+        }
+        return right ? BiobuzzConstants.CAM_BLUE_RIGHT_HIVE_NAME : BiobuzzConstants.CAM_BLUE_LEFT_HIVE_NAME;
+    }
+
     /**
-     * True if a cluster is our alliance's hive on the asked side: the right hive is the one with the
-     * configured name, and the left hive is our other one.
+     * True only if a cluster is exactly this alliance's hive on the asked side. Any other cluster,
+     * including the other alliance's, is never used.
      */
     private static boolean isSideHive(String clusterName, boolean right) {
-        String name = lettersOnly(clusterName);
-        if (!name.contains(BiobuzzConstants.ALLIANCE_IS_RED ? "red" : "blue")) return false;
-
-        String rightName = lettersOnly(BiobuzzConstants.ALLIANCE_IS_RED
-                ? BiobuzzConstants.CAM_RED_RIGHT_HIVE_NAME : BiobuzzConstants.CAM_BLUE_RIGHT_HIVE_NAME);
-        if (rightName.isEmpty()) return false;
-        return name.contains(rightName) == right;
+        String wanted = lettersOnly(expectedHiveName(right));
+        return !wanted.isEmpty() && lettersOnly(clusterName).contains(wanted);
     }
 
     private static String lettersOnly(String text) {
@@ -439,7 +418,7 @@ public class BiobuzzSpotAim {
         if (!"STREAMING".equals(state)) return "camera " + state;
         String ids = vision.seenIds();
         if ("none".equals(ids)) return "no tags in view";
-        return "sees " + ids + ", not the " + (right ? "right" : "left") + " hive";
+        return "sees " + ids + ", not " + expectedHiveName(right);
     }
 
     /**

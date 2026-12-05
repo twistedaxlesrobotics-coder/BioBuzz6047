@@ -337,9 +337,9 @@ public class BiobuzzRelocalizer {
 
     /** The tag IDs on the hive for a shooting side, for the current alliance. SIDE_ANY gives both hives. */
     public static int[] idsForSide(int side) {
-        int[] left = BiobuzzConstants.ALLIANCE_IS_RED
+        int[] left = BiobuzzAlliance.isRed()
                 ? BiobuzzConstants.CAM_RED_LEFT_TAGS : BiobuzzConstants.CAM_BLUE_LEFT_TAGS;
-        int[] right = BiobuzzConstants.ALLIANCE_IS_RED
+        int[] right = BiobuzzAlliance.isRed()
                 ? BiobuzzConstants.CAM_RED_RIGHT_TAGS : BiobuzzConstants.CAM_BLUE_RIGHT_TAGS;
         if (side == SIDE_LEFT) return left;
         if (side == SIDE_RIGHT) return right;
@@ -390,7 +390,7 @@ public class BiobuzzRelocalizer {
     /** True if a cluster's name starts with our alliance color. */
     private static boolean matchesAlliance(BiobuzzVision.Observation o) {
         String name = o.key == null ? "" : o.key.toLowerCase();
-        return name.startsWith(BiobuzzConstants.ALLIANCE_IS_RED ? "red" : "blue");
+        return name.startsWith(BiobuzzAlliance.isRed() ? "red" : "blue");
     }
 
     /**

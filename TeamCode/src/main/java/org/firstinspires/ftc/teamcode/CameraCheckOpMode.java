@@ -43,6 +43,7 @@ public class CameraCheckOpMode extends LinearOpMode {
     BiobuzzVision vision = null;
 
     boolean prevA = false;
+    boolean prevAlliance = false;
     boolean prevX = false;
     boolean prevDpadLeft = false;
     boolean prevDpadRight = false;
@@ -85,7 +86,14 @@ public class CameraCheckOpMode extends LinearOpMode {
 
         while (opModeIsActive()) {
 
-            // First two lines: is the camera working, and which tags does it see
+            // Gamepad 2 A switches the alliance, as in the teleops
+            if (gamepad2.a && !prevAlliance && !gamepad2.start) {
+                BiobuzzAlliance.toggle();
+            }
+            prevAlliance = gamepad2.a;
+
+            // First lines: the alliance, whether the camera is working, and which tags it sees
+            telemetry.addData("ALLIANCE", "%s  (Gamepad 2 A switches)", BiobuzzAlliance.name());
             BiobuzzVision.addStatusTelemetry(telemetry, vision, visionError);
 
             if (pose != null) {

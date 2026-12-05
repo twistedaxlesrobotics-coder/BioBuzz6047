@@ -227,7 +227,10 @@ public class BiobuzzConstants {
     public static final double CAM_MOUNT_HEIGHT_IN = 16.5;
     public static final double CAM_TILT_UP_DEG = 45.0;
 
-    /** Which alliance we are. Only red is set up so far. */
+    /**
+     * Which alliance we are when the app starts. The driver switches it with Gamepad 2 A, during
+     * INIT or while running (see BiobuzzAlliance).
+     */
     public static final boolean ALLIANCE_IS_RED = true;
 
     /**
@@ -347,12 +350,17 @@ public class BiobuzzConstants {
     // =========================================================
 
     /**
-     * The name the camera gives the hive on the RIGHT for each alliance (as Camera Check shows it
-     * after "Cluster"). The right bumper aims at that hive; the left bumper aims at the other hive of
-     * our color. Capitals, spaces and punctuation are ignored. Blue is a placeholder.
+     * The exact names the SDK gives the four hive clusters (Camera Check shows them after
+     * "Cluster"). The right bumper aims at the alliance's RIGHT hive and the left bumper at its LEFT
+     * hive, and ONLY those: a cluster with any other name is never aimed at. Capitals, spaces and
+     * punctuation are ignored. Red audience is on the right, red scoring on the left; for blue it is
+     * the other way round, because a blue robot faces the other way across the field.
      */
-    public static final String CAM_RED_RIGHT_HIVE_NAME = "red audience";
-    public static final String CAM_BLUE_RIGHT_HIVE_NAME = "";
+    public static final String CAM_RED_RIGHT_HIVE_NAME = "RED AUDIENCE";
+    public static final String CAM_RED_LEFT_HIVE_NAME = "RED SCORING";
+    // Blue names follow the same pattern but are not confirmed: check them in Camera Check
+    public static final String CAM_BLUE_LEFT_HIVE_NAME = "BLUE AUDIENCE";
+    public static final String CAM_BLUE_RIGHT_HIVE_NAME = "BLUE SCORING";
 
     /** Turn the camera stage of the aim on or off. Off = odometry only. */
     public static final boolean CAM_AIM_ENABLED = true;

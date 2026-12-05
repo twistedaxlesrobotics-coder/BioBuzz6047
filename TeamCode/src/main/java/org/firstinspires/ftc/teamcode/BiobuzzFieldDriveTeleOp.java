@@ -53,6 +53,9 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     // Why the camera did not start, if it did not
     String cameraError = null;
 
+    // Gamepad 2 A switches the alliance
+    boolean prevAllianceButton = false;
+
     // Bumper assist: 0 = off, 1 = left, 2 = right. Aim at the goal by default, or the fixed headings.
     BiobuzzSpotAim spotAim = null;
     BiobuzzHeadingHold headingHold = new BiobuzzHeadingHold();
@@ -110,9 +113,16 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
 
         // While waiting for START, keep showing whether the camera is working
         while (opModeInInit()) {
+            // Gamepad 2 A switches the alliance (Start + A assigns a gamepad, so it does not count)
+            if (gamepad2.a && !prevAllianceButton && !gamepad2.start) {
+                BiobuzzAlliance.toggle();
+            }
+            prevAllianceButton = gamepad2.a;
+
             if (vision != null) {
                 vision.applyCameraSettings();
             }
+            telemetry.addData("ALLIANCE", "%s  (Gamepad 2 A switches)", BiobuzzAlliance.name());
             BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
             telemetry.addData("Status", "Initialized");
             telemetry.addData("Drive Mode", "Field Drive");
@@ -127,6 +137,19 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
         driveTimer.reset();
 
         while (opModeIsActive()) {
+
+            // --- Alliance (Gamepad 2 A switches red / blue) ---
+            // The camera aim only uses this alliance's hives. Drop any aim in progress on a switch.
+            if (gamepad2.a && !prevAllianceButton && !gamepad2.start) {
+                BiobuzzAlliance.toggle();
+                if (spotAim != null) {
+                    spotAim.stop();
+                }
+                assistSelection = 0;
+                gamepad2.rumble(0.3, 0.3, 150);
+            }
+            prevAllianceButton = gamepad2.a;
+
 
             // --- Field Pose (Pinpoint) ---
 
@@ -356,7 +379,8 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
 
             // --- Telemetry ---
 
-            // First two lines: is the camera working, and which tags does it see
+            // First lines: the alliance, whether the camera is working, and which tags it sees
+            telemetry.addData("ALLIANCE", "%s  (Gamepad 2 A switches)", BiobuzzAlliance.name());
             BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
 
             telemetry.addData("Drive Mode",

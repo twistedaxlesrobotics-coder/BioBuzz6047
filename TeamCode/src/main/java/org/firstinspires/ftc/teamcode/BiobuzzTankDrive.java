@@ -64,6 +64,9 @@ public class BiobuzzTankDrive extends LinearOpMode {
     // Why the camera did not start, if it did not
     String cameraError = null;
 
+    // Gamepad 2 A switches the alliance
+    boolean prevAllianceButton = false;
+
     // Field heading for the hold comes from the hub IMU: heading = -yaw + offset (null if no IMU)
     IMU imu = null;
     double imuHeadingOffset = 0.0;
@@ -130,9 +133,16 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
         // While waiting for START, keep showing whether the camera is working
         while (opModeInInit()) {
+            // Gamepad 2 A switches the alliance (Start + A assigns a gamepad, so it does not count)
+            if (gamepad2.a && !prevAllianceButton && !gamepad2.start) {
+                BiobuzzAlliance.toggle();
+            }
+            prevAllianceButton = gamepad2.a;
+
             if (vision != null) {
                 vision.applyCameraSettings();
             }
+            telemetry.addData("ALLIANCE", "%s  (Gamepad 2 A switches)", BiobuzzAlliance.name());
             BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
             telemetry.addData("Status", "Initialized");
             telemetry.addData("Drive Mode", "Arcade");
@@ -146,6 +156,19 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
         // Main robot control loop
         while (opModeIsActive()) {
+
+            // --- Alliance (Gamepad 2 A switches red / blue) ---
+            // The camera aim only uses this alliance's hives. Drop any aim in progress on a switch.
+            if (gamepad2.a && !prevAllianceButton && !gamepad2.start) {
+                BiobuzzAlliance.toggle();
+                if (spotAim != null) {
+                    spotAim.stop();
+                }
+                assistSelection = 0;
+                gamepad2.rumble(0.3, 0.3, 150);
+            }
+            prevAllianceButton = gamepad2.a;
+
 
             // --- Toggle Front/Back Orientation (D-pad Right) ---
 
@@ -457,7 +480,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
             // --- Telemetry ---
 
-            // First two lines: is the camera working, and which tags does it see
+            // First lines: the alliance, whether the camera is working, and which tags it sees
+            telemetry.addData("ALLIANCE", "%s  (Gamepad 2 A switches)", BiobuzzAlliance.name());
             BiobuzzVision.addStatusTelemetry(telemetry, vision, cameraError);
 
             telemetry.addData("Drive Mode", "Arcade");
