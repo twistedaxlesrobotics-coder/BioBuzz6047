@@ -47,7 +47,6 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
 
     // Shooter speed from the distance to the target, and the speed currently asked for
-    BiobuzzShooterRpm shooterRpm = new BiobuzzShooterRpm();
     double shooterTargetRpm = 0.0;
 
     // Why the camera did not start, if it did not
@@ -366,10 +365,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 targetPreset = BiobuzzConstants.ShooterPreset.STOP;
             }
 
-            // With the shooter on, its speed follows the distance to the target on this side
-            double distanceRpm = shooterRpm.update(pose);
-            double targetRpm =
-                    targetPreset == BiobuzzConstants.ShooterPreset.STOP ? 0.0 : distanceRpm;
+            double targetRpm = BiobuzzConstants.getTargetRpm(targetPreset);
             shooterTargetRpm = targetRpm;
             robot.setShooterWheelRpm(targetRpm);
 
@@ -420,7 +416,6 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
             telemetry.addData("Auto Fire", autoFire.getStatus());
 
             telemetry.addData("Shooter Preset", targetPreset);
-            telemetry.addData("Shot Distance", shooterRpm.getNote());
             telemetry.addData("Shooter RPM", "Target: %.0f, Actual: %.0f",
                     targetRpm, robot.getShooterWheelRpm());
             telemetry.addData("Shooter Ready",
