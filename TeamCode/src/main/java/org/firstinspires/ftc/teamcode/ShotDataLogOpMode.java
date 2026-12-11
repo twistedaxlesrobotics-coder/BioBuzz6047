@@ -24,6 +24,8 @@ public class ShotDataLogOpMode extends LinearOpMode {
     private static final int RPM_STEP = 25;
     private static final int MIN_RPM = 500;
     private static final int MAX_RPM = 5500;
+    private static final double P_STEP = 25.0;
+    private static final double MAX_P = 1000.0;
     private static final long MAX_FRAME_AGE_NS = TimeUnit.MILLISECONDS.toNanos(500);
     private static final File LOG_DIR = new File("/sdcard/FIRST/ShooterLogs");
 
@@ -53,10 +55,12 @@ public class ShotDataLogOpMode extends LinearOpMode {
             int targetRpm = START_RPM;
             int distanceIn = 0;
             int commandedRpm = 0;
+            double pGain = BiobuzzHardware.SHOOTER_KP;
             boolean shooterOn = false;
             boolean gateOpen = false;
             boolean prevLeft = false, prevRight = false;
             boolean prevUp = false, prevDown = false, prevSave = false;
+            boolean prevPUp = false, prevPDown = false;
             String result = "Enter the measured distance and press A when lined up and at speed.";
 
             while (opModeIsActive()) {
@@ -70,11 +74,21 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 prevUp = gamepad1.dpad_up;
                 prevDown = gamepad1.dpad_down;
 
+                boolean pUp = gamepad2.right_bumper;
+                boolean pDown = gamepad2.left_bumper;
+                double previousP = pGain;
+                if (pUp && !prevPUp) pGain = Math.min(MAX_P, pGain + P_STEP);
+                if (pDown && !prevPDown) pGain = Math.max(0.0, pGain - P_STEP);
+                prevPUp = pUp;
+                prevPDown = pDown;
+
                 if (gamepad1.x) shooterOn = true;
                 if (gamepad1.b) shooterOn = false;
                 int requestedRpm = shooterOn ? targetRpm : 0;
+                if (shooterOn && (requestedRpm != commandedRpm || pGain != previousP)) {
+                    robot.applyShooterPIDFWithVoltageComp(pGain);
+                }
                 if (requestedRpm != commandedRpm) {
-                    if (requestedRpm > 0) robot.applyShooterPIDFWithVoltageComp();
                     robot.setShooterWheelRpm(requestedRpm);
                     commandedRpm = requestedRpm;
                 }
@@ -94,7 +108,7 @@ public class ShotDataLogOpMode extends LinearOpMode {
                     if (distanceIn == 0 || !ready || gateOpen) {
                         result = "Set distance, let the shooter reach speed, and release the trigger before saving.";
                     } else {
-                        result = saveSample(distanceIn, targetRpm, actualRpm, heading, tags);
+                        result = saveSample(distanceIn, targetRpm, actualRpm, heading, tags, pGain);
                     }
                 }
                 prevSave = gamepad1.a;
@@ -102,6 +116,7 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 telemetry.addData("Measured distance", distanceIn == 0 ? "Not entered" : distanceIn + " in");
                 telemetry.addData("Target / actual RPM", "%d / %.0f (%s)", targetRpm, actualRpm,
                         ready ? "ready" : shooterOn ? "waiting" : "off");
+                telemetry.addData("Shooter P (gamepad 2 bumpers)", "%.0f", pGain);
                 telemetry.addData("Pinpoint heading", Double.isFinite(heading)
                         ? String.format(Locale.US, "%.1f deg", heading) : "Unavailable");
                 telemetry.addData("Camera", vision == null ? "Unavailable: " + cameraError : vision.cameraState());
@@ -159,7 +174,7 @@ public class ShotDataLogOpMode extends LinearOpMode {
     }
 
     private String saveSample(int distanceIn, int targetRpm, double actualRpm,
-                              double heading, List<AprilTagSingleDetection> tags) {
+                              double heading, List<AprilTagSingleDetection> tags, double pGain) {
         try {
             if (logFile == null) {
                 if (!LOG_DIR.isDirectory() && !LOG_DIR.mkdirs()) {
@@ -168,7 +183,7 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 File file = File.createTempFile("shot-tuning-", ".csv", LOG_DIR);
                 try (FileWriter writer = new FileWriter(file)) {
                     writer.write("sample,distance_in,target_rpm,actual_rpm,pinpoint_heading_deg,"
-                            + "tag_id,tag_size_px,center_x_px,center_y_px\n");
+                            + "tag_id,tag_size_px,center_x_px,center_y_px,shooter_p\n");
                 }
                 logFile = file;
             }
@@ -176,10 +191,10 @@ public class ShotDataLogOpMode extends LinearOpMode {
             String prefix = String.format(Locale.US, "%d,%d,%d,%.1f,%s,",
                     samplesSaved + 1, distanceIn, targetRpm, actualRpm, headingCell);
             try (FileWriter writer = new FileWriter(logFile, true)) {
-                if (tags.isEmpty()) writer.write(prefix + ",,,\n");
+                if (tags.isEmpty()) writer.write(prefix + String.format(Locale.US, ",,,,%.0f%n", pGain));
                 for (AprilTagSingleDetection tag : tags) {
-                    writer.write(prefix + String.format(Locale.US, "%d,%.2f,%.2f,%.2f%n",
-                            tag.id, apparentSize(tag), tag.center.x, tag.center.y));
+                    writer.write(prefix + String.format(Locale.US, "%d,%.2f,%.2f,%.2f,%.0f%n",
+                            tag.id, apparentSize(tag), tag.center.x, tag.center.y, pGain));
                 }
             }
             samplesSaved++;

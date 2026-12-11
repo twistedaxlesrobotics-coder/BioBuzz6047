@@ -128,11 +128,15 @@ public class BiobuzzHardware {
     }
 
     public void applyShooterPIDFWithVoltageComp() {
+        applyShooterPIDFWithVoltageComp(SHOOTER_KP);
+    }
+
+    void applyShooterPIDFWithVoltageComp(double pGain) {
         if (shooterMotor == null) return;
         double voltage = readBatteryVoltage();
         double kF_nom = (32767.0 / ((MOTOR_FREE_RPM * TICKS_PER_MOTOR_REV) / 60.0)) * KF_MULT;
         double comp = Math.max(0.85, Math.min(1.25, 12.0 / voltage));
-        shooterMotor.setVelocityPIDFCoefficients(SHOOTER_KP, SHOOTER_KI, SHOOTER_KD, kF_nom * comp * SHOOTER_KF_SCALE);
+        shooterMotor.setVelocityPIDFCoefficients(pGain, SHOOTER_KI, SHOOTER_KD, kF_nom * comp * SHOOTER_KF_SCALE);
     }
 
     private double readBatteryVoltage() {
