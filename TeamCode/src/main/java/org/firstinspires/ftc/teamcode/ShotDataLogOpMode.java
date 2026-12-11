@@ -5,17 +5,14 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
-import org.opencv.core.Point;
 
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
 /** Park at a measured spot, tune the shot by hand, then save the successful setting with A. */
 @TeleOp(name = "Shot Data Log", group = "Tuning")
@@ -26,7 +23,6 @@ public class ShotDataLogOpMode extends LinearOpMode {
     private static final int MAX_RPM = 5500;
     private static final double P_STEP = 25.0;
     private static final double MAX_P = 1000.0;
-    private static final long MAX_FRAME_AGE_NS = TimeUnit.MILLISECONDS.toNanos(500);
     private static final File LOG_DIR = new File("/sdcard/FIRST/ShooterLogs");
 
     private final BiobuzzHardware robot = new BiobuzzHardware();
@@ -102,7 +98,8 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 boolean ready = shooterOn
                         && Math.abs(actualRpm - targetRpm) <= BiobuzzConstants.SHOOTER_RPM_TOLERANCE;
                 double heading = readHeading(pinpoint);
-                List<AprilTagSingleDetection> tags = visibleTags(vision);
+                List<AprilTagSingleDetection> tags = vision == null
+                        ? Collections.emptyList() : vision.pixelTags();
 
                 if (gamepad1.a && !prevSave) {
                     if (distanceIn == 0 || !ready || gateOpen) {
@@ -123,7 +120,7 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 if (tags.isEmpty()) telemetry.addLine("No fresh individual tags");
                 for (AprilTagSingleDetection tag : tags) {
                     telemetry.addData("Tag " + tag.id, "%.1f px size | x %.1f | y %.1f",
-                            apparentSize(tag), tag.center.x, tag.center.y);
+                            BiobuzzVision.tagSizePx(tag), tag.center.x, tag.center.y);
                 }
                 telemetry.addLine(result);
                 telemetry.addLine("X on | B off | Right trigger gate | A save");
@@ -148,31 +145,6 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 ? pinpoint.getHeading(AngleUnit.DEGREES) : Double.NaN;
     }
 
-    private static List<AprilTagSingleDetection> visibleTags(BiobuzzVision vision) {
-        List<AprilTagSingleDetection> tags = new ArrayList<>();
-        if (vision == null) return tags;
-        List<AprilTagDetection> detections = vision.pixelDetections();
-        long now = System.nanoTime();
-        for (AprilTagDetection detection : detections) {
-            if (detection instanceof AprilTagSingleDetection
-                    && now - detection.frameAcquisitionNanoTime <= MAX_FRAME_AGE_NS) {
-                tags.add((AprilTagSingleDetection) detection);
-            }
-        }
-        return tags;
-    }
-
-    /** Square root of the image quadrilateral's area, expressed as a length in pixels. */
-    private static double apparentSize(AprilTagSingleDetection tag) {
-        double twiceArea = 0;
-        for (int i = 0; i < tag.corners.length; i++) {
-            Point first = tag.corners[i];
-            Point next = tag.corners[(i + 1) % tag.corners.length];
-            twiceArea += first.x * next.y - next.x * first.y;
-        }
-        return Math.sqrt(Math.abs(twiceArea) / 2);
-    }
-
     private String saveSample(int distanceIn, int targetRpm, double actualRpm,
                               double heading, List<AprilTagSingleDetection> tags, double pGain) {
         try {
@@ -194,7 +166,7 @@ public class ShotDataLogOpMode extends LinearOpMode {
                 if (tags.isEmpty()) writer.write(prefix + String.format(Locale.US, ",,,,%.0f%n", pGain));
                 for (AprilTagSingleDetection tag : tags) {
                     writer.write(prefix + String.format(Locale.US, "%d,%.2f,%.2f,%.2f,%.0f%n",
-                            tag.id, apparentSize(tag), tag.center.x, tag.center.y, pGain));
+                            tag.id, BiobuzzVision.tagSizePx(tag), tag.center.x, tag.center.y, pGain));
                 }
             }
             samplesSaved++;

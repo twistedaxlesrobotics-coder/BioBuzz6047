@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
 @TeleOp(name = "Biobuzz Arcade Drive", group = "Linear Opmode")
 public class BiobuzzTankDrive extends LinearOpMode {
@@ -57,8 +58,10 @@ public class BiobuzzTankDrive extends LinearOpMode {
     // Shoots by itself once the camera has aimed
     BiobuzzAutoFire autoFire = new BiobuzzAutoFire();
 
-    // Shooter speed from the distance to the target, and the speed currently asked for
+    // Shooter speed currently asked for and the tag used to choose it
     double shooterTargetRpm = 0.0;
+    private int shooterTagId = -1;
+    private double shooterTagSizePx;
 
     // Why the camera did not start, if it did not
     String cameraError = null;
@@ -96,24 +99,22 @@ public class BiobuzzTankDrive extends LinearOpMode {
             spotAim = null;
         }
 
-        // The camera is optional: if it is missing, the robot still drives
-        if (pose != null && (BiobuzzConstants.CAM_ENABLED_TELEOP || BiobuzzConstants.CAM_AIM_ENABLED)) {
-            try {
-                vision = new BiobuzzVision(hardwareMap);
-                if (BiobuzzConstants.CAM_ENABLED_TELEOP) {
-                    relocalizer = new BiobuzzRelocalizer(vision, pose);
-                }
-            } catch (Exception e) {
-                vision = null;
-                relocalizer = null;
-                cameraError = e.getMessage();
+        // Pixel-based shooter speed can run with or without the Pinpoint.
+        boolean usePoseTracking = pose != null
+                && (BiobuzzConstants.CAM_ENABLED_TELEOP || BiobuzzConstants.CAM_AIM_ENABLED);
+        try {
+            vision = BiobuzzVision.forArcadeDrive(hardwareMap, usePoseTracking);
+            if (usePoseTracking && BiobuzzConstants.CAM_ENABLED_TELEOP) {
+                relocalizer = new BiobuzzRelocalizer(vision, pose);
             }
-        }
-        if (pose == null) {
-            cameraError = "the Pinpoint was not found";
+        } catch (RuntimeException e) {
+            if (vision != null) vision.close();
+            vision = null;
+            relocalizer = null;
+            cameraError = e.getMessage();
         }
         if (spotAim != null) {
-            spotAim.setCamera(vision);   // the camera finishes the bumper aim (null = odometry only)
+            spotAim.setCamera(usePoseTracking ? vision : null);
         }
 
         // Start the hub IMU at the heading the auto ended with (or the reset heading)
@@ -152,6 +153,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
         // Wait for the driver to press PLAY
         waitForStart();
         rampTimer.reset();
+        boolean shooterGateOpen = false;
+        boolean shooterWasOn = false;
 
         // Main robot control loop
         while (opModeIsActive()) {
@@ -433,6 +436,25 @@ public class BiobuzzTankDrive extends LinearOpMode {
             }
 
 
+            // --- Shooter Control ---
+
+            if (gamepad1.dpad_up) {
+                targetPreset = BiobuzzConstants.ShooterPreset.CLOSE;
+            } else if (gamepad1.dpad_down) {
+                targetPreset = BiobuzzConstants.ShooterPreset.STOP;
+            }
+
+            double presetRpm = BiobuzzConstants.getTargetRpm(targetPreset);
+            boolean shooterOn = presetRpm > 0;
+            if (vision != null && shooterOn != shooterWasOn) {
+                vision.setArcadePixelTracking(shooterOn);
+            }
+            shooterWasOn = shooterOn;
+            boolean holdingVolleyRpm = shooterOn && shooterGateOpen && shooterTargetRpm > 0;
+            if (!holdingVolleyRpm) {
+                shooterTargetRpm = shooterOn ? cameraShooterRpm(presetRpm) : 0;
+            }
+
             // --- Gate Servo Control (Gamepad 1 Right Trigger) ---
 
             // Auto fire: while a bumper is held, shoot by itself once the camera has aimed and the
@@ -447,28 +469,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
             boolean gateOpenNow = autoFiring
                     || gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD;
             robot.setGate(gateOpenNow);
-
-
-            // --- Shooter Control ---
-
-            // Start the shooter (CLOSE) on Gamepad 1 D-pad up
-            if (gamepad1.dpad_up) {
-
-                targetPreset = BiobuzzConstants.ShooterPreset.CLOSE;
-
-            } else if (gamepad1.dpad_down) {
-
-                // Stop the shooter on Gamepad 1 D-pad down
-                targetPreset = BiobuzzConstants.ShooterPreset.STOP;
-            }
-
-
-            // --- Shooter Motor Control ---
-
-            double targetRpm = BiobuzzConstants.getTargetRpm(targetPreset);
-            shooterTargetRpm = targetRpm;
-
-            robot.setShooterWheelRpm(targetRpm);
+            shooterGateOpen = gateOpenNow;
+            robot.setShooterWheelRpm(shooterTargetRpm);
 
             // Apply voltage compensation to shooter PIDF
             robot.applyShooterPIDFWithVoltageComp();
@@ -524,18 +526,23 @@ public class BiobuzzTankDrive extends LinearOpMode {
             }
 
             telemetry.addData("Shooter Preset", targetPreset);
+            if (shooterOn) {
+                String rpmSource = shooterTagId < 0 ? "Preset (no usable tag)"
+                        : String.format(java.util.Locale.US, "Tag %d at %.1f px", shooterTagId, shooterTagSizePx);
+                telemetry.addData("Shooter RPM source", "%s%s", rpmSource, gateOpenNow ? " | held for volley" : "");
+            }
 
             telemetry.addData(
                     "Shooter RPM",
                     "Target: %.0f, Actual: %.0f",
-                    targetRpm,
+                    shooterTargetRpm,
                     robot.getShooterWheelRpm()
             );
 
             telemetry.addData(
                     "Shooter Ready",
                     robot.isShooterAtSpeed(
-                            targetRpm,
+                            shooterTargetRpm,
                             BiobuzzConstants.SHOOTER_RPM_TOLERANCE
                     ) ? "READY" : "WAITING"
             );
@@ -546,6 +553,26 @@ public class BiobuzzTankDrive extends LinearOpMode {
         if (vision != null) {
             vision.close();
         }
+    }
+
+    private double cameraShooterRpm(double presetRpm) {
+        shooterTagId = -1;
+        shooterTagSizePx = 0;
+        if (vision == null) return presetRpm;
+
+        // BIOBUZZ HIVE IDs are 30–37 for red and 38–45 for blue.
+        int firstTagId = BiobuzzAlliance.isRed() ? 30 : 38;
+        for (AprilTagSingleDetection tag : vision.pixelTags()) {
+            if (tag.id < firstTagId || tag.id >= firstTagId + 8) continue;
+            double sizePx = BiobuzzVision.tagSizePx(tag);
+            if (Double.isFinite(sizePx) && sizePx > shooterTagSizePx) {
+                shooterTagId = tag.id;
+                shooterTagSizePx = sizePx;
+            }
+        }
+        if (shooterTagId < 0) return presetRpm;
+        // Round to 5 RPM so small changes in the measured corners do not change every command.
+        return 5.0 * Math.round(BiobuzzShooterRpm.rpmForTagSize(shooterTagSizePx) / 5.0);
     }
 
     /** IMU yaw in degrees, counterclockwise positive (0 right after the IMU was reset). */

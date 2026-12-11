@@ -14,6 +14,7 @@ import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagLibrary;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
 import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
+import org.opencv.core.Point;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,6 +52,7 @@ public class BiobuzzVision {
     }
 
     private final AprilTagProcessor aprilTag;
+    private final AprilTagProcessor pixelAprilTag;
     private final VisionPortal portal;
     private boolean cameraSettingsApplied = false;
 
@@ -59,29 +61,80 @@ public class BiobuzzVision {
     }
 
     BiobuzzVision(HardwareMap map, boolean individualTagsOnly) {
+        this(map, individualTagsOnly, false);
+    }
+
+    static BiobuzzVision forArcadeDrive(HardwareMap map, boolean usePoseTracking) {
+        return new BiobuzzVision(map, !usePoseTracking, usePoseTracking);
+    }
+
+    private BiobuzzVision(HardwareMap map, boolean individualTagsOnly, boolean addPixelProcessor) {
+        aprilTag = makeProcessor(individualTagsOnly, true);
+        pixelAprilTag = individualTagsOnly ? aprilTag
+                : addPixelProcessor ? makeProcessor(true, false) : null;
+
+        VisionPortal.Builder builder = new VisionPortal.Builder()
+                .setCamera(map.get(WebcamName.class, BiobuzzConstants.CAM_NAME))
+                .setCameraResolution(new Size(BiobuzzConstants.CAM_WIDTH, BiobuzzConstants.CAM_HEIGHT))
+                .setStreamFormat(VisionPortal.StreamFormat.MJPEG)
+                .addProcessor(aprilTag);
+        if (addPixelProcessor) {
+            builder.addProcessor(pixelAprilTag);
+        }
+        portal = builder.build();
+        if (addPixelProcessor) {
+            portal.setProcessorEnabled(pixelAprilTag, false);
+        }
+    }
+
+    private static AprilTagProcessor makeProcessor(boolean individualTagsOnly, boolean showOverlay) {
         AprilTagProcessor.Builder processor = new AprilTagProcessor.Builder()
                 .setLensIntrinsics(
                         BiobuzzConstants.CAM_FX,
                         BiobuzzConstants.CAM_FY,
                         BiobuzzConstants.CAM_CX,
                         BiobuzzConstants.CAM_CY);
+        if (!showOverlay) {
+            processor.setDrawTagOutline(false).setDrawTagID(false);
+        }
         if (individualTagsOnly) {
             // With no cluster metadata the SDK returns the individual tags' pixel coordinates.
             processor.setTagLibrary(new AprilTagLibrary.Builder().build());
         }
-        aprilTag = processor.build();
-
-        portal = new VisionPortal.Builder()
-                .setCamera(map.get(WebcamName.class, BiobuzzConstants.CAM_NAME))
-                .setCameraResolution(new Size(BiobuzzConstants.CAM_WIDTH, BiobuzzConstants.CAM_HEIGHT))
-                .setStreamFormat(VisionPortal.StreamFormat.MJPEG)
-                .addProcessor(aprilTag)
-                .build();
+        return processor.build();
     }
 
-    List<AprilTagDetection> pixelDetections() {
+    void setArcadePixelTracking(boolean enabled) {
+        if (pixelAprilTag != null && pixelAprilTag != aprilTag) {
+            portal.setProcessorEnabled(pixelAprilTag, enabled);
+        }
+    }
+
+    List<AprilTagSingleDetection> pixelTags() {
         applyCameraSettings();
-        return aprilTag.getDetections();
+        List<AprilTagSingleDetection> tags = new ArrayList<>();
+        if (pixelAprilTag == null) return tags;
+        List<AprilTagDetection> detections = pixelAprilTag.getDetections();
+        if (detections == null) return tags;
+        long oldestFrame = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(500);
+        for (AprilTagDetection detection : detections) {
+            if (detection instanceof AprilTagSingleDetection
+                    && detection.frameAcquisitionNanoTime >= oldestFrame) {
+                tags.add((AprilTagSingleDetection) detection);
+            }
+        }
+        return tags;
+    }
+
+    /** Square root of the image quadrilateral's area, expressed as a length in pixels. */
+    static double tagSizePx(AprilTagSingleDetection tag) {
+        double twiceArea = 0;
+        for (int i = 0; i < tag.corners.length; i++) {
+            Point first = tag.corners[i];
+            Point next = tag.corners[(i + 1) % tag.corners.length];
+            twiceArea += first.x * next.y - next.x * first.y;
+        }
+        return Math.sqrt(Math.abs(twiceArea) / 2);
     }
 
     /**
