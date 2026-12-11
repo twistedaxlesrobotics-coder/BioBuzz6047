@@ -11,6 +11,7 @@ import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.GainCon
 import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
+import org.firstinspires.ftc.vision.apriltag.AprilTagLibrary;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
 import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
@@ -54,13 +55,21 @@ public class BiobuzzVision {
     private boolean cameraSettingsApplied = false;
 
     public BiobuzzVision(HardwareMap map) {
-        aprilTag = new AprilTagProcessor.Builder()
+        this(map, false);
+    }
+
+    BiobuzzVision(HardwareMap map, boolean individualTagsOnly) {
+        AprilTagProcessor.Builder processor = new AprilTagProcessor.Builder()
                 .setLensIntrinsics(
                         BiobuzzConstants.CAM_FX,
                         BiobuzzConstants.CAM_FY,
                         BiobuzzConstants.CAM_CX,
-                        BiobuzzConstants.CAM_CY)
-                .build();
+                        BiobuzzConstants.CAM_CY);
+        if (individualTagsOnly) {
+            // With no cluster metadata the SDK returns the individual tags' pixel coordinates.
+            processor.setTagLibrary(new AprilTagLibrary.Builder().build());
+        }
+        aprilTag = processor.build();
 
         portal = new VisionPortal.Builder()
                 .setCamera(map.get(WebcamName.class, BiobuzzConstants.CAM_NAME))
@@ -68,6 +77,11 @@ public class BiobuzzVision {
                 .setStreamFormat(VisionPortal.StreamFormat.MJPEG)
                 .addProcessor(aprilTag)
                 .build();
+    }
+
+    List<AprilTagDetection> pixelDetections() {
+        applyCameraSettings();
+        return aprilTag.getDetections();
     }
 
     /**
