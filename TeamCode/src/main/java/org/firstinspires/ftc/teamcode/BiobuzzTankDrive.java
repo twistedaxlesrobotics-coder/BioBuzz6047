@@ -35,18 +35,13 @@ public class BiobuzzTankDrive extends LinearOpMode {
     BiobuzzAutoDrive pose = null;
     boolean prevPoseReset = false;
 
-    // Heading hold (Gamepad 1 bumpers): 0 = off, 1 = left, 2 = right
-    BiobuzzHeadingHold headingHold = null;
+    // Bumper aim (Gamepad 1): 0 = off, 1 = left hive, 2 = right hive
     int assistSelection = 0;
     boolean prevAimLocked = false;
     boolean prevCameraLocked = false;
 
-    // Aim-at-goal mode for the bumpers (Gamepad 1 D-pad left toggles it). Off = the fixed headings.
-    // Needs the Pinpoint pose, so it is null (and the fixed headings are used) if the sensor is
-    // not available.
+    // Aiming at a hive uses the Pinpoint pose.
     BiobuzzSpotAim spotAim = null;
-    boolean xyAimMode = false;
-    boolean prevDpadLeft = false;
 
     // AprilTag camera: each time the gate opens it looks for a goal tag and corrects the position
     // (null if the camera is turned off or not found)
@@ -69,7 +64,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
     // Gamepad 2 A switches the alliance
     boolean prevAllianceButton = false;
 
-    // Field heading for the hold comes from the hub IMU: heading = -yaw + offset (null if no IMU)
+    // Straight-drive assist uses the hub IMU: heading = -yaw + offset (null if no IMU)
     IMU imu = null;
     double imuHeadingOffset = 0.0;
 
@@ -93,7 +88,6 @@ public class BiobuzzTankDrive extends LinearOpMode {
                     PoseStore.getHeading()
             );
             spotAim = new BiobuzzSpotAim(pose);
-            xyAimMode = true;   // bumpers aim at the goal points by default
         } catch (Exception e) {
             pose = null;
             spotAim = null;
@@ -125,10 +119,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
                     BiobuzzConstants.HUB_USB_DIRECTION)));
             imu.resetYaw();
             imuHeadingOffset = PoseStore.getHeading();
-            headingHold = new BiobuzzHeadingHold();
         } catch (Exception e) {
             imu = null;
-            headingHold = null;
         }
 
         // While waiting for START, keep showing whether the camera is working
@@ -236,82 +228,29 @@ public class BiobuzzTankDrive extends LinearOpMode {
             }
 
 
-            // --- Bumper Mode Toggle (Gamepad 1 D-pad left) ---
-            // Switches the bumpers between aiming at a field point (the default) and the fixed
-            // headings. Ignored if the Pinpoint pose is not available.
-
-            if (gamepad1.dpad_left && !prevDpadLeft && spotAim != null) {
-                xyAimMode = !xyAimMode;
-                // Drop any assist in progress so the new mode starts clean
-                spotAim.stop();
-                if (headingHold != null) {
-                    headingHold.stop();
-                }
-                assistSelection = 0;
-                prevAimLocked = false;
-                gamepad1.rumble(0.3, 0.3, 150);
-            }
-            prevDpadLeft = gamepad1.dpad_left;
-
-
-            // --- Bumper Assist (Gamepad 1 bumpers) ---
-            // Hold the right or left bumper. Aim mode: pivot in place so the back of the robot (the
-            // shooter) faces that side's goal point, and keep it aimed from the live pose. It never
-            // drives. Fixed heading mode: turn to that side's heading and hold it. The sticks are
-            // ignored while it is held; release to drive.
-
-            boolean assistActive = false;
-            double assistLeft = 0.0;
-            double assistRight = 0.0;
-            boolean useSpotAim = xyAimMode && spotAim != null;
-            if (useSpotAim || headingHold != null) {
+            // Hold one bumper to aim at its hive. Release it to return to the sticks.
+            if (spotAim != null) {
                 boolean wantLeft = gamepad1.left_bumper && !gamepad1.right_bumper;
                 boolean wantRight = gamepad1.right_bumper && !gamepad1.left_bumper;
                 int wanted = wantLeft ? 1 : (wantRight ? 2 : 0);
 
                 if (wanted != assistSelection) {
                     assistSelection = wanted;
-                    if (useSpotAim) {
-                        if (wanted == 1) {
-                            spotAim.startAimOnly(
-                                    BiobuzzConstants.GOAL_LEFT_X, BiobuzzConstants.GOAL_LEFT_Y);
-                        } else if (wanted == 2) {
-                            spotAim.startAimOnly(
-                                    BiobuzzConstants.GOAL_RIGHT_X, BiobuzzConstants.GOAL_RIGHT_Y);
-                        } else {
-                            spotAim.stop();
-                        }
-                    } else if (wanted == 1) {
-                        headingHold.start(BiobuzzConstants.HEADING_HOLD_LEFT_DEG);
+                    if (wanted == 1) {
+                        spotAim.startAimOnly(BiobuzzConstants.GOAL_LEFT_X, BiobuzzConstants.GOAL_LEFT_Y);
                     } else if (wanted == 2) {
-                        headingHold.start(BiobuzzConstants.HEADING_HOLD_RIGHT_DEG);
+                        spotAim.startAimOnly(BiobuzzConstants.GOAL_RIGHT_X, BiobuzzConstants.GOAL_RIGHT_Y);
                     } else {
-                        headingHold.stop();
+                        spotAim.stop();
                     }
                 }
-
-                boolean locked;
-                if (useSpotAim) {
-                    if (wanted != 0) {
-                        spotAim.update();
-                        assistLeft = spotAim.leftPower;
-                        assistRight = spotAim.rightPower;
-                        assistActive = true;
-                    }
-                    locked = spotAim.isLocked();
-                } else {
-                    if (wanted != 0) {
-                        headingHold.update(getImuHeading());
-                        assistLeft = headingHold.leftPower;
-                        assistRight = headingHold.rightPower;
-                        assistActive = true;
-                    }
-                    locked = headingHold.isLocked();
+                if (wanted != 0) {
+                    spotAim.update();
                 }
 
-                // Buzz when the robot is aimed and settled: two short blips if the camera set the
-                // aim, one longer buzz if it is on odometry (or the fixed heading) only
-                boolean cameraLocked = useSpotAim && spotAim.isCameraLocked();
+                // Two short blips confirm camera lock. One longer buzz confirms odometry aim.
+                boolean locked = spotAim.isLocked();
+                boolean cameraLocked = spotAim.isCameraLocked();
                 if (cameraLocked && !prevCameraLocked) {
                     gamepad1.rumbleBlips(2);
                 } else if (locked && !prevAimLocked && !cameraLocked) {
@@ -321,21 +260,20 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 prevCameraLocked = cameraLocked;
             }
 
-
             // --- Arcade Drive Power Calculation ---
 
             // Full power mode: hold Gamepad 1 left trigger. Full forward stick becomes 100% power
             // on all drive motors; turning stays at its normal 40%.
             boolean fullPower = gamepad1.left_trigger > 0.1;
 
-            if (assistActive) {
+            if (assistSelection != 0) {
                 // The bumper assist drives; the sticks are ignored. Restart the stick ramp
                 // from zero so control returns smoothly when the bumper is released.
                 robot.setDrivePower(
-                        assistLeft,
-                        assistLeft,
-                        assistRight,
-                        assistRight
+                        spotAim.leftPower,
+                        spotAim.leftPower,
+                        spotAim.rightPower,
+                        spotAim.rightPower
                 );
                 rampedDrive = 0.0;
                 rampedTurn = 0.0;
@@ -459,7 +397,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
             // shooter is at speed
             boolean autoFiring = autoFire.update(
                     assistSelection,
-                    xyAimMode && spotAim != null && spotAim.isCameraAimed(),
+                    spotAim != null && spotAim.isCameraAimed(),
                     robot.isShooterAtSpeed(shooterTargetRpm,
                             BiobuzzConstants.SHOOTER_RPM_TOLERANCE));
 
@@ -506,21 +444,16 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
                 }
-                telemetry.addData("Bumper Mode",
-                        xyAimMode ? "AIM AT GOAL (field point)" : "FIXED HEADING");
-                if (xyAimMode && spotAim != null) {
-                    telemetry.addData("Aim", spotAim.getStatus());
-                }
+                telemetry.addData("Aim", spotAim.getStatus());
             } else {
                 telemetry.addData("Pose", "Pinpoint not available");
             }
 
-            if (headingHold != null) {
+            if (imu != null) {
                 telemetry.addData("IMU Heading (deg)", "%.1f", getImuHeading());
-                telemetry.addData("Heading Hold", headingHold.getStatus());
                 telemetry.addData("Straight Assist", straightHolding ? "HOLDING" : "off");
             } else {
-                telemetry.addData("Heading Hold", "IMU not available");
+                telemetry.addData("Straight Assist", "IMU not available");
             }
 
             telemetry.addData("Shooter Preset", targetPreset);

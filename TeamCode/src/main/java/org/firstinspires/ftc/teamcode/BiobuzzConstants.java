@@ -100,10 +100,6 @@ public class BiobuzzConstants {
     public static final RevHubOrientationOnRobot.UsbFacingDirection HUB_USB_DIRECTION =
             RevHubOrientationOnRobot.UsbFacingDirection.UP;
 
-    /** Teleop heading hold (Gamepad 1 bumpers): field headings to turn to and hold while held. */
-    public static final double HEADING_HOLD_RIGHT_DEG = 90.0;
-    public static final double HEADING_HOLD_LEFT_DEG = -90.0;
-
     /** Top power while driving to the spot. */
     public static final double SPOT_APPROACH_MAX_POWER = 0.7;
 

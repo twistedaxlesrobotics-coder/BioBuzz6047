@@ -16,8 +16,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   trigger = accelerator.
  * - HEADING + DRIVE: right stick = turn to a heading (no movement), left stick = forward/back
  *   (top power 60%), left trigger = boost toward 100%.
- * - Both: right trigger = gate, bumpers = aim at the goal (D-pad left switches them to the fixed
- *   headings), D-pad up/down = start/stop the shooter, D-pad right = switch drive version.
+ * - Both: right trigger = gate, bumpers = aim at the goal, D-pad up/down = start/stop the shooter,
+ *   D-pad right = switch drive version.
  * Gamepad 2: bumpers = intake, D-pad up = reset the pose to the known reset position.
  */
 @TeleOp(name = "Biobuzz Field Drive", group = "Linear Opmode")
@@ -55,11 +55,8 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
     // Gamepad 2 A switches the alliance
     boolean prevAllianceButton = false;
 
-    // Bumper assist: 0 = off, 1 = left, 2 = right. Aim at the goal by default, or the fixed headings.
+    // Bumper aim: 0 = off, 1 = left hive, 2 = right hive
     BiobuzzSpotAim spotAim = null;
-    BiobuzzHeadingHold headingHold = new BiobuzzHeadingHold();
-    boolean xyAimMode = false;
-    boolean prevDpadLeft = false;
 
     // Drive version (Gamepad 1 D-pad right): false = point and go, true = heading + drive
     boolean headingArcade = false;
@@ -83,7 +80,6 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                     PoseStore.getHeading()
             );
             spotAim = new BiobuzzSpotAim(pose);
-            xyAimMode = true;   // bumpers aim at the goal points by default
             fieldDrive.holdHeadingNow(pose.getHeading());
         } catch (Exception e) {
             pose = null;
@@ -224,70 +220,28 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 }
                 prevDpadRight = gamepad1.dpad_right;
 
-                // Bumper mode toggle (Gamepad 1 D-pad left): aim at the goal, or the fixed headings
-                if (gamepad1.dpad_left && !prevDpadLeft) {
-                    xyAimMode = !xyAimMode;
-                    // Drop any assist in progress so the new mode starts clean
-                    spotAim.stop();
-                    headingHold.stop();
-                    assistSelection = 0;
-                    prevAimLocked = false;
-                    gamepad1.rumble(0.3, 0.3, 150);
-                }
-                prevDpadLeft = gamepad1.dpad_left;
-
-                // Bumper assist: hold a bumper to aim. The sticks and trigger are ignored while it
-                // is held; release to drive.
+                // Hold one bumper to aim at its hive. Release it to return to the sticks.
                 boolean wantLeft = gamepad1.left_bumper && !gamepad1.right_bumper;
                 boolean wantRight = gamepad1.right_bumper && !gamepad1.left_bumper;
                 int wanted = wantLeft ? 1 : (wantRight ? 2 : 0);
 
                 if (wanted != assistSelection) {
                     assistSelection = wanted;
-                    if (xyAimMode) {
-                        if (wanted == 1) {
-                            spotAim.startAimOnly(
-                                    BiobuzzConstants.GOAL_LEFT_X, BiobuzzConstants.GOAL_LEFT_Y);
-                        } else if (wanted == 2) {
-                            spotAim.startAimOnly(
-                                    BiobuzzConstants.GOAL_RIGHT_X, BiobuzzConstants.GOAL_RIGHT_Y);
-                        } else {
-                            spotAim.stop();
-                        }
-                    } else if (wanted == 1) {
-                        headingHold.start(BiobuzzConstants.HEADING_HOLD_LEFT_DEG);
+                    if (wanted == 1) {
+                        spotAim.startAimOnly(BiobuzzConstants.GOAL_LEFT_X, BiobuzzConstants.GOAL_LEFT_Y);
                     } else if (wanted == 2) {
-                        headingHold.start(BiobuzzConstants.HEADING_HOLD_RIGHT_DEG);
+                        spotAim.startAimOnly(BiobuzzConstants.GOAL_RIGHT_X, BiobuzzConstants.GOAL_RIGHT_Y);
                     } else {
-                        headingHold.stop();
+                        spotAim.stop();
                     }
                 }
-
-                boolean assistActive = false;
-                double assistLeft = 0.0;
-                double assistRight = 0.0;
-                boolean locked;
-                if (xyAimMode) {
-                    if (wanted != 0) {
-                        spotAim.update();
-                        assistLeft = spotAim.leftPower;
-                        assistRight = spotAim.rightPower;
-                        assistActive = true;
-                    }
-                    locked = spotAim.isLocked();
-                } else {
-                    if (wanted != 0) {
-                        headingHold.update(pose.getHeading());
-                        assistLeft = headingHold.leftPower;
-                        assistRight = headingHold.rightPower;
-                        assistActive = true;
-                    }
-                    locked = headingHold.isLocked();
+                if (wanted != 0) {
+                    spotAim.update();
                 }
 
-                // Buzz when the robot is aimed and settled: two short blips if the camera set the
-                // aim, one longer buzz if it is on odometry (or the fixed heading) only
-                boolean cameraLocked = xyAimMode && spotAim.isCameraLocked();
+                // Two short blips confirm camera lock. One longer buzz confirms odometry aim.
+                boolean locked = spotAim.isLocked();
+                boolean cameraLocked = spotAim.isCameraLocked();
                 if (cameraLocked && !prevCameraLocked) {
                     gamepad1.rumbleBlips(2);
                 } else if (locked && !prevAimLocked && !cameraLocked) {
@@ -296,8 +250,9 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 prevAimLocked = locked;
                 prevCameraLocked = cameraLocked;
 
-                if (assistActive) {
-                    robot.setDrivePower(assistLeft, assistLeft, assistRight, assistRight);
+                if (wanted != 0) {
+                    robot.setDrivePower(spotAim.leftPower, spotAim.leftPower,
+                            spotAim.rightPower, spotAim.rightPower);
                     // Keep the field drive on the heading the assist leaves the robot at, with a
                     // fresh ramp, so control returns smoothly when the bumper is released
                     fieldDrive.holdHeadingNow(pose.getHeading());
@@ -346,7 +301,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
             // shooter is at speed
             boolean autoFiring = autoFire.update(
                     assistSelection,
-                    xyAimMode && spotAim != null && spotAim.isCameraAimed(),
+                    spotAim != null && spotAim.isCameraAimed(),
                     robot.isShooterAtSpeed(shooterTargetRpm,
                             BiobuzzConstants.SHOOTER_RPM_TOLERANCE));
 
@@ -387,13 +342,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
                 }
-                telemetry.addData("Bumper Mode",
-                        xyAimMode ? "AIM AT GOAL (field point)" : "FIXED HEADING");
-                if (xyAimMode) {
-                    telemetry.addData("Aim", spotAim.getStatus());
-                } else {
-                    telemetry.addData("Heading Hold", headingHold.getStatus());
-                }
+                telemetry.addData("Aim", spotAim.getStatus());
                 telemetry.addData("Active Stick", fieldDrive.activeStick);
                 telemetry.addData("Target Heading", "%.1f%s", fieldDrive.targetHeading,
                         fieldDrive.targetFrozen ? " (frozen)" : "");

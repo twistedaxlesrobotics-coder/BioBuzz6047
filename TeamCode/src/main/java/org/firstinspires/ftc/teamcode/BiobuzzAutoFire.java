@@ -4,7 +4,7 @@ package org.firstinspires.ftc.teamcode;
  * BiobuzzAutoFire
  * Shoots by itself once the CAMERA has aimed the robot. While a bumper is held, as soon as the aim
  * is locked on the camera and the shooter is at speed, it asks for the gate to be open for
- * AUTO_FIRE_MS. It never fires on an odometry-only or fixed-heading aim.
+ * AUTO_FIRE_MS. A fresh camera lock is required to start auto-fire.
  *
  * It fires once for each press of a bumper: release and press again to shoot again. Releasing the
  * bumper closes the gate at once. The driver's gate trigger works as always.
