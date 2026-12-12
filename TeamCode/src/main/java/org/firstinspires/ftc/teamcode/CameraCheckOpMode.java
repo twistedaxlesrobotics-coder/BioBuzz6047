@@ -32,7 +32,7 @@ import java.util.Map;
  * Controls (Gamepad 1): D-pad right / D-pad left / A / X = set the pose to a known spot (see above),
  * hold B = learn the visible tags, left bumper + Y = forget all learned tags.
  */
-@TeleOp(name = "Camera Check", group = "Tuning")
+@TeleOp(name = "Camera Check", group = "Testing")
 public class CameraCheckOpMode extends LinearOpMode {
 
     /** Frames needed while B is held before a tag counts as learned. */

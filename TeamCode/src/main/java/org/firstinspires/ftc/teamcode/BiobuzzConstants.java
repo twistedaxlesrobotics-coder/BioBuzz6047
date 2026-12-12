@@ -62,7 +62,7 @@ public class BiobuzzConstants {
     /** Full right-stick turn is this fraction of full power. Lower it to turn more gently. */
     public static final double TELEOP_TURN_SCALE = 0.4;
 
-    /** Straight-drive gyro assist: active while driving with the right stick inside this deadband. */
+    /** Right-stick center deadband for manual turning and straight-drive assist. */
     public static final double STRAIGHT_ASSIST_DEADBAND = 0.08;
 
     /** Steering power added per degree the robot has turned off its heading, and its limit. */
@@ -365,12 +365,12 @@ public class BiobuzzConstants {
     /** Turn the camera stage of the aim on or off. Off = odometry only. */
     public static final boolean CAM_AIM_ENABLED = true;
 
-    /**
-     * How old a camera picture is when the code reads it (milliseconds). Each picture is matched with
-     * the heading the robot had then, so the camera can be used while turning. If the aim overshoots
-     * or wobbles with the camera, tune this.
-     */
-    public static final long CAM_AIM_LATENCY_MS = 60;
+    /** Stop turning inside this window, and resume only if the heading error grows past RELOCK. */
+    public static final double CAM_AIM_TOLERANCE_DEG = 3.0;
+    public static final double CAM_AIM_RELOCK_DEG = 4.0;
+
+    /** Maximum turn rate during the settling period before camera aim can fire. */
+    public static final double CAM_AIM_SETTLE_MAX_DPS = 12.0;
 
     /** Fine adjustment of the camera aim for each side (degrees, positive turns right). Tune by shooting. */
     public static final double CAM_AIM_TRIM_LEFT_DEG = 0.0;

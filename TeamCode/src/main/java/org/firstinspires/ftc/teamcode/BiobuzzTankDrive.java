@@ -353,10 +353,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
                     drive *= -1;
                 }
 
-                // Straight-drive assist applies when the right stick is centered and you are driving
-                boolean wantStraight = Math.abs(gamepad1.right_stick_x)
-                        < BiobuzzConstants.STRAIGHT_ASSIST_DEADBAND
-                        && Math.abs(gamepad1.left_stick_y) > 0.1;
+                boolean turning = Math.abs(turn) >= BiobuzzConstants.STRAIGHT_ASSIST_DEADBAND;
+                boolean wantStraight = !turning && Math.abs(drive) > 0.1;
 
                 // Lower the top speed, and the top turn rate even more
                 // Full power mode lifts drive to 100%; turning stays at its normal 40% either way
@@ -365,15 +363,15 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 }
                 turn *= BiobuzzConstants.TELEOP_TURN_SCALE;
 
-                // Ramp drive and turn toward the requested values to avoid tipping
-                // (turn uses a much shorter ramp so steering stays crisp)
+                // Keep the drive ramp and smooth applied turns. Cut steering power when the
+                // stick centers so a stationary pivot goes straight to motor BRAKE.
                 double dt = rampTimer.seconds();
                 rampTimer.reset();
                 double maxDriveStep = dt / BiobuzzConstants.DRIVE_RAMP_TIME_SEC;
                 double maxTurnStep = dt / BiobuzzConstants.TURN_RAMP_TIME_SEC;
 
                 rampedDrive = BiobuzzConstants.slew(rampedDrive, drive, maxDriveStep);
-                rampedTurn = BiobuzzConstants.slew(rampedTurn, turn, maxTurnStep);
+                rampedTurn = turning ? BiobuzzConstants.slew(rampedTurn, turn, maxTurnStep) : 0.0;
                 drive = rampedDrive;
                 turn = rampedTurn;
 

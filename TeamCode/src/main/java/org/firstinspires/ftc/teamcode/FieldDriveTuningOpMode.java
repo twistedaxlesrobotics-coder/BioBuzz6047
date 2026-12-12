@@ -17,7 +17,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  * into the FD_ constants in BiobuzzConstants. Changes last only until the app restarts.
  * The shooter, intake and gate are not used here.
  */
-@TeleOp(name = "Field Drive Tuning", group = "Tuning")
+@TeleOp(name = "Field Drive Tuning", group = "Testing")
 public class FieldDriveTuningOpMode extends LinearOpMode {
 
     private static final String[] NAMES = {

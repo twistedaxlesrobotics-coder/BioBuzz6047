@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 
 /**
  * Simple autonomous driving for the tank drive, using the goBILDA Pinpoint for position and heading.
@@ -184,6 +185,10 @@ public class BiobuzzAutoDrive {
      */
     public void initWithoutCalibration() {
         pinpoint = opMode.hardwareMap.get(GoBildaPinpointDriver.class, PINPOINT_NAME);
+        configurePinpoint(pinpoint);
+    }
+
+    static void configurePinpoint(GoBildaPinpointDriver pinpoint) {
         pinpoint.setOffsets(PINPOINT_X_POD_OFFSET_MM, PINPOINT_Y_POD_OFFSET_MM, DistanceUnit.MM);
         pinpoint.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         pinpoint.setEncoderDirections(PINPOINT_X_DIRECTION, PINPOINT_Y_DIRECTION);
@@ -240,6 +245,11 @@ public class BiobuzzAutoDrive {
     public double getX() { return x; }
     public double getY() { return y; }
     public double getHeading() { return heading; }
+
+    /** Turn rate in field coordinates, clockwise positive. */
+    double getTurnRateDegPerSec() {
+        return -pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES);
+    }
 
     /**
      * True if the position can be used: it is a real number that is on the field. It cannot tell if

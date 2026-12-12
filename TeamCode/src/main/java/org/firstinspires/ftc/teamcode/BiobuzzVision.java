@@ -42,6 +42,8 @@ public class BiobuzzVision {
         public boolean cluster;
         /** For a cluster: the percent of its tags the camera found. */
         public int percentFound;
+        /** Monotonic timestamp at which the camera captured the frame. */
+        public long frameAcquisitionNs;
         /** Distance from the camera to the tag, and the bearing to it from the camera's centerline. */
         public double range;
         public double bearing;
@@ -188,6 +190,7 @@ public class BiobuzzVision {
                 continue;
             }
 
+            o.frameAcquisitionNs = detection.frameAcquisitionNanoTime;
             o.range = detection.ftcPose.range;
             o.bearing = detection.ftcPose.bearing;
             o.camX = detection.ftcPose.x;

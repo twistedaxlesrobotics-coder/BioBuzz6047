@@ -37,7 +37,7 @@ import java.util.Locale;
  *
  * Uses the same hardware names as BiobuzzHardware, so the full robot configuration must exist.
  */
-@TeleOp(name="Shooter Volley Log", group="Shooter")
+@TeleOp(name="Shooter Volley Log", group="Testing")
 public class ShooterVolleyLogOpMode extends LinearOpMode {
 
     // ---- Recording ----

@@ -56,13 +56,14 @@ public class BiobuzzSpotAim {
     // Camera stage (null = odometry only)
     private BiobuzzVision vision = null;
     private boolean haveCameraTarget = false;
+    private boolean cameraTargetVisible = false;
     private double cameraTarget = 0;          // field heading the camera asks for
     private double cameraFromOdometry = 0;    // camera heading minus odometry heading, for telemetry
     private double seenFromX = 0, seenFromY = 0;
-    private double lastCamX, lastCamY, lastCamZ;   // to tell a new picture from the same one
+    private double aimErrorDeg = 0;
     private long aimStartMs = 0;
     private String cameraNote = "looking";    // what the camera is doing, for telemetry
-    private long lastSeenNs = 0;              // when the camera last saw this side's hive
+    private long lastCameraFrameNs = 0; // acquisition time of the most recent accepted frame
 
     // Recent headings, to find what the heading was when a picture was taken
     private static final int HISTORY = 128;
@@ -151,9 +152,8 @@ public class BiobuzzSpotAim {
 
     private void resetCameraStage(long nowMs) {
         haveCameraTarget = false;
-        lastCamX = Double.NaN;
-        lastCamY = Double.NaN;
-        lastCamZ = Double.NaN;
+        cameraTargetVisible = false;
+        lastCameraFrameNs = 0;
         aimStartMs = nowMs;
         cameraNote = "looking";
     }
@@ -177,8 +177,8 @@ public class BiobuzzSpotAim {
      * CAM_FIRE_FRESH_MS (not just a remembered heading). Used to allow an automatic shot.
      */
     public boolean isCameraAimed() {
-        return isCameraLocked()
-                && System.nanoTime() - lastSeenNs <= BiobuzzConstants.CAM_FIRE_FRESH_MS * 1000000L;
+        return isCameraLocked() && cameraTargetVisible
+                && System.nanoTime() - lastCameraFrameNs <= BiobuzzConstants.CAM_FIRE_FRESH_MS * 1000000L;
     }
 
     public String getStatus() {
@@ -187,8 +187,9 @@ public class BiobuzzSpotAim {
             case APPROACH: return pivoting ? "TURNING TO SPOT" : "DRIVING TO SPOT";
             case AIM:
                 if (haveCameraTarget) {
-                    return String.format("%s on CAMERA (%.1f deg from odometry) - %s",
-                            aimed ? "LOCKED" : "AIMING", cameraFromOdometry, cameraNote);
+                    String lockState = !aimed ? "AIMING" : isCameraAimed() ? "LOCKED" : "HOLDING";
+                    return String.format("%s on CAMERA (%.1f deg error, %.1f deg from odometry) - %s",
+                            lockState, aimErrorDeg, cameraFromOdometry, cameraNote);
                 }
                 return (aimed ? "LOCKED" : "AIMING") + " on odometry - camera: " + cameraNote;
             default: return "BLOCKED (release to reset)";
@@ -292,37 +293,48 @@ public class BiobuzzSpotAim {
         if (haveCameraTarget && Math.hypot(pose.getUncorrectedX() - seenFromX,
                 pose.getUncorrectedY() - seenFromY) > BiobuzzConstants.CAM_AIM_FORGET_MOVE_IN) {
             haveCameraTarget = false;
-        }
-
-        double target = haveCameraTarget ? cameraTarget : odometryTarget;
-        double error = BiobuzzAutoDrive.normalizeDegrees(target - h);
-        double absError = Math.abs(error);
-
-        if (relocking) {
-            if (absError <= BiobuzzConstants.AIM_TOLERANCE_DEG) {
-                relocking = false;
-                settleStartMs = nowMs;
-            }
-        } else if (absError > BiobuzzConstants.AIM_RELOCK_DEG) {
             relocking = true;
             aimed = false;
             settleStartMs = -1;
         }
 
-        if (relocking) {
-            pivot(error);
-        } else {
-            leftPower = 0;
-            rightPower = 0;
-            boolean settled = settleStartMs >= 0
-                    && nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS;
-            // With a camera, give it a moment to see the hive before calling an odometry aim locked
-            boolean waitingForCamera = vision != null && BiobuzzConstants.CAM_AIM_ENABLED
-                    && !haveCameraTarget && nowMs - aimStartMs < BiobuzzConstants.CAM_AIM_FALLBACK_MS;
-            if (settled && !waitingForCamera) {
-                aimed = true;
+        double target = haveCameraTarget ? cameraTarget : odometryTarget;
+        aimErrorDeg = BiobuzzAutoDrive.normalizeDegrees(target - h);
+        boolean waitingForCamera = vision != null && BiobuzzConstants.CAM_AIM_ENABLED
+                && !haveCameraTarget && nowMs - aimStartMs < BiobuzzConstants.CAM_AIM_FALLBACK_MS;
+        double tolerance = haveCameraTarget
+                ? BiobuzzConstants.CAM_AIM_TOLERANCE_DEG : BiobuzzConstants.AIM_TOLERANCE_DEG;
+        double relockTolerance = haveCameraTarget
+                ? BiobuzzConstants.CAM_AIM_RELOCK_DEG : BiobuzzConstants.AIM_RELOCK_DEG;
+
+        // Stop as soon as the error enters the window. Use a wider window after stopping so
+        // small changes in the camera's estimate don't send the drivetrain back and forth.
+        double threshold = relocking ? tolerance : relockTolerance;
+        boolean validError = Double.isFinite(aimErrorDeg);
+        if (!validError || Math.abs(aimErrorDeg) > threshold) {
+            relocking = true;
+            aimed = false;
+            settleStartMs = -1;
+            if (validError) {
+                pivot(aimErrorDeg);
+            } else {
+                setSides(0, 0);
+            }
+            return;
+        }
+
+        relocking = false;
+        setSides(0, 0);
+        if (haveCameraTarget) {
+            double turnRate = Math.abs(pose.getTurnRateDegPerSec());
+            if (!Double.isFinite(turnRate) || turnRate > BiobuzzConstants.CAM_AIM_SETTLE_MAX_DPS) {
+                settleStartMs = -1;
+                aimed = false;
+                return;
             }
         }
+        if (settleStartMs < 0) settleStartMs = nowMs;
+        aimed = !waitingForCamera && nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS;
     }
 
     /**
@@ -330,6 +342,7 @@ public class BiobuzzSpotAim {
      * puts the hive straight behind the robot's centerline.
      */
     private void updateCameraTarget(double odometryTarget) {
+        cameraTargetVisible = false;
         if (vision == null) {
             cameraNote = "camera not started";
             return;
@@ -342,16 +355,14 @@ public class BiobuzzSpotAim {
         int side = goalX < 0 ? BiobuzzRelocalizer.SIDE_LEFT : BiobuzzRelocalizer.SIDE_RIGHT;
         double trim = goalX < 0
                 ? BiobuzzConstants.CAM_AIM_TRIM_LEFT_DEG : BiobuzzConstants.CAM_AIM_TRIM_RIGHT_DEG;
-        double capturedHeading =
-                headingAt(System.nanoTime() - BiobuzzConstants.CAM_AIM_LATENCY_MS * 1000000L);
-
         // This alliance's hive on this side, picked by its exact name. Any picture of it counts,
         // whatever its distance. BIOBUZZ has no single tags, only clusters.
         boolean right = side == BiobuzzRelocalizer.SIDE_RIGHT;
         List<BiobuzzVision.Observation> seen = vision.observe();
         BiobuzzVision.Observation best = null;
         for (BiobuzzVision.Observation o : seen) {
-            if (!o.cluster || !isSideHive(o.key, right)) continue;
+            if (!o.cluster || !isSideHive(o.key, right)
+                    || !Double.isFinite(o.tagRobotX) || !Double.isFinite(o.tagRobotY)) continue;
             if (best == null || o.percentFound > best.percentFound) {
                 best = o;
             }
@@ -361,21 +372,20 @@ public class BiobuzzSpotAim {
             return;
         }
 
-        double tagX = best.tagRobotX;
-        double tagY = best.tagRobotY;
-        double camX = best.camX;
-        double camY = best.camY;
-        double camZ = best.camZ;
+        long frameAgeNs = System.nanoTime() - best.frameAcquisitionNs;
+        if (frameAgeNs < 0 || frameAgeNs > BiobuzzConstants.CAM_FIRE_FRESH_MS * 1000000L) {
+            cameraNote = "waiting for a fresh frame";
+            return;
+        }
+        cameraTargetVisible = true;
         cameraNote = "sees " + best.key;
-        lastSeenNs = System.nanoTime();
 
-        // The same picture as last time: keep the heading already worked out from it
-        if (camX == lastCamX && camY == lastCamY && camZ == lastCamZ) return;
-        lastCamX = camX;
-        lastCamY = camY;
-        lastCamZ = camZ;
+        // Keep the heading already calculated for this frame, even if the loop runs faster.
+        if (best.frameAcquisitionNs <= lastCameraFrameNs) return;
+        lastCameraFrameNs = best.frameAcquisitionNs;
 
-        double wanted = headingToFace(tagX, tagY, capturedHeading, trim);
+        double capturedHeading = headingAt(best.frameAcquisitionNs);
+        double wanted = headingToFace(best.tagRobotX, best.tagRobotY, capturedHeading, trim);
         double difference = BiobuzzAutoDrive.normalizeDegrees(wanted - odometryTarget);
 
         // The first time the camera takes over, turn right onto its heading

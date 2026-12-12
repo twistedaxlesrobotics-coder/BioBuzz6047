@@ -18,7 +18,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
  * If they form a diamond or all lean the same way, the wheels are mounted wrong and the robot
  * cannot strafe no matter what the code does.
  */
-@TeleOp(name = "Mecanum Wheel Test", group = "BioBuzz")
+@TeleOp(name = "Mecanum Wheel Test", group = "Testing")
 public class MecanumWheelTest extends LinearOpMode {
 
     private static final double TEST_POWER = 0.3;

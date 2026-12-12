@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Locale;
 
 /** Park at a measured spot, tune the shot by hand, then save the successful setting with A. */
-@TeleOp(name = "Shot Data Log", group = "Tuning")
+@TeleOp(name = "Shot Data Log", group = "Testing")
 public class ShotDataLogOpMode extends LinearOpMode {
     private static final int START_RPM = 2350;
     private static final int RPM_STEP = 25;

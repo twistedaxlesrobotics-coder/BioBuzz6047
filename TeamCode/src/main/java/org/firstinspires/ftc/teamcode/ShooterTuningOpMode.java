@@ -12,7 +12,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * - D-pad Left: Decrease target RPM by 25
  * - Right Trigger: Gate open while held, closed when released
  */
-@TeleOp(name="Shooter Tuning", group="Shooter")
+@TeleOp(name="Shooter Tuning", group="Testing")
 public class ShooterTuningOpMode extends LinearOpMode {
 
     // Hardware class
