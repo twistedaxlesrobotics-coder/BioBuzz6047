@@ -10,6 +10,9 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
+import java.util.Collections;
+import java.util.List;
+
 @TeleOp(name = "Biobuzz Arcade Drive", group = "Linear Opmode")
 public class BiobuzzTankDrive extends LinearOpMode {
 
@@ -42,6 +45,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
     // Aiming at a hive uses the Pinpoint pose.
     BiobuzzSpotAim spotAim = null;
+    private final BiobuzzShotSpacing shotSpacing = new BiobuzzShotSpacing();
 
     // AprilTag camera: each time the gate opens it looks for a goal tag and corrects the position
     // (null if the camera is turned off or not found)
@@ -146,7 +150,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
         waitForStart();
         rampTimer.reset();
         boolean shooterGateOpen = false;
-        boolean shooterWasOn = false;
+        boolean pixelTrackingWasOn = false;
 
         // Main robot control loop
         while (opModeIsActive()) {
@@ -172,6 +176,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
             prevDpadRight = gamepad1.dpad_right;
 
+            boolean manualGateOpen = gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD;
 
             // --- Field Pose (Pinpoint) ---
 
@@ -197,9 +202,8 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
                 // Camera: each time the gate opens, look for a goal tag and correct the position.
                 // Only X and Y change, so the IMU heading hold is not disturbed.
-                boolean gateOpen = gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD;
                 if (relocalizer != null) {
-                    if (gateOpen && !prevGateOpen) {
+                    if (manualGateOpen && !prevGateOpen) {
                         // The bumper being held says which hive we are shooting at
                         relocalizer.request(BiobuzzConstants.CAM_WINDOW_S,
                                 BiobuzzRelocalizer.sideFromBumper(assistSelection));
@@ -218,7 +222,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
                         gamepad1.rumbleBlips(3);
                     }
                 }
-                prevGateOpen = gateOpen;
+                prevGateOpen = manualGateOpen;
                 prevForceButton = gamepad1.a;
 
                 // The camera aim needs the recent headings
@@ -234,8 +238,9 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 boolean wantRight = gamepad1.right_bumper && !gamepad1.left_bumper;
                 int wanted = wantLeft ? 1 : (wantRight ? 2 : 0);
 
-                if (wanted != assistSelection) {
+                if (wanted != assistSelection || (wanted != 0 && poseReset)) {
                     assistSelection = wanted;
+                    shotSpacing.reset();
                     if (wanted == 1) {
                         spotAim.startAimOnly(BiobuzzConstants.GOAL_LEFT_X, BiobuzzConstants.GOAL_LEFT_Y);
                     } else if (wanted == 2) {
@@ -260,21 +265,48 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 prevCameraLocked = cameraLocked;
             }
 
+            // --- Shooter and distance measurement ---
+
+            if (gamepad1.dpad_up) {
+                targetPreset = BiobuzzConstants.ShooterPreset.CLOSE;
+            } else if (gamepad1.dpad_down) {
+                targetPreset = BiobuzzConstants.ShooterPreset.STOP;
+            }
+
+            double presetRpm = BiobuzzConstants.getTargetRpm(targetPreset);
+            boolean shooterOn = presetRpm > 0;
+            boolean usingBumperAim = assistSelection != 0;
+            boolean trackTagPixels = shooterOn || usingBumperAim;
+            if (vision != null && trackTagPixels != pixelTrackingWasOn) {
+                vision.setArcadePixelTracking(trackTagPixels);
+            }
+            pixelTrackingWasOn = trackTagPixels;
+            List<AprilTagSingleDetection> tags = trackTagPixels && vision != null
+                    ? vision.pixelTags() : Collections.emptyList();
+
+            int firstAllianceTagId = BiobuzzAlliance.isRed() ? 30 : 38;
+            // For both alliances, the left HIVE uses the first four IDs and the right uses the next four.
+            int firstHiveTagId = firstAllianceTagId + (assistSelection == 2 ? 4 : 0);
+            MeasuredTag hiveTag = usingBumperAim ? largestTag(tags, firstHiveTagId, 4) : null;
+            boolean cameraAimed = usingBumperAim && spotAim.isCameraAimed();
+            double moveAwayPower = 0;
+            if (usingBumperAim) {
+                moveAwayPower = shotSpacing.update(cameraAimed, shooterGateOpen || manualGateOpen,
+                        hiveTag == null ? Double.NaN : hiveTag.sizePx,
+                        hiveTag == null ? 0 : hiveTag.frameNs, System.nanoTime());
+            }
+
             // --- Arcade Drive Power Calculation ---
 
             // Full power mode: hold Gamepad 1 left trigger. Full forward stick becomes 100% power
             // on all drive motors; turning stays at its normal 40%.
             boolean fullPower = gamepad1.left_trigger > 0.1;
 
-            if (assistSelection != 0) {
-                // The bumper assist drives; the sticks are ignored. Restart the stick ramp
-                // from zero so control returns smoothly when the bumper is released.
-                robot.setDrivePower(
-                        spotAim.leftPower,
-                        spotAim.leftPower,
-                        spotAim.rightPower,
-                        spotAim.rightPower
-                );
+            if (usingBumperAim) {
+                // Aim first, then move chassis-forward to back the shooter away from the HIVE.
+                double leftPower = moveAwayPower > 0 ? moveAwayPower : spotAim.leftPower;
+                double rightPower = moveAwayPower > 0 ? moveAwayPower : spotAim.rightPower;
+                robot.setDrivePower(leftPower, leftPower, rightPower, rightPower);
                 rampedDrive = 0.0;
                 rampedTurn = 0.0;
                 rampTimer.reset();
@@ -372,38 +404,26 @@ public class BiobuzzTankDrive extends LinearOpMode {
             }
 
 
-            // --- Shooter Control ---
-
-            if (gamepad1.dpad_up) {
-                targetPreset = BiobuzzConstants.ShooterPreset.CLOSE;
-            } else if (gamepad1.dpad_down) {
-                targetPreset = BiobuzzConstants.ShooterPreset.STOP;
-            }
-
-            double presetRpm = BiobuzzConstants.getTargetRpm(targetPreset);
-            boolean shooterOn = presetRpm > 0;
-            if (vision != null && shooterOn != shooterWasOn) {
-                vision.setArcadePixelTracking(shooterOn);
-            }
-            shooterWasOn = shooterOn;
             boolean holdingVolleyRpm = shooterOn && shooterGateOpen && shooterTargetRpm > 0;
-            if (!holdingVolleyRpm) {
-                shooterTargetRpm = shooterOn ? cameraShooterRpm(presetRpm) : 0;
+            if (!shooterOn) {
+                shooterTargetRpm = 0;
+            } else if (!holdingVolleyRpm) {
+                MeasuredTag rpmTag = hiveTag != null ? hiveTag : largestTag(tags, firstAllianceTagId, 8);
+                shooterTargetRpm = cameraShooterRpm(presetRpm, rpmTag);
             }
 
             // --- Gate Servo Control (Gamepad 1 Right Trigger) ---
 
-            // Auto fire: while a bumper is held, shoot by itself once the camera has aimed and the
-            // shooter is at speed
+            // Start auto-fire once aim, spacing, and shooter speed are ready.
             boolean autoFiring = autoFire.update(
                     assistSelection,
-                    spotAim != null && spotAim.isCameraAimed(),
+                    cameraAimed,
+                    shotSpacing.isReadyToFire(),
                     robot.isShooterAtSpeed(shooterTargetRpm,
                             BiobuzzConstants.SHOOTER_RPM_TOLERANCE));
 
             // Open the gate while the trigger exceeds the threshold, or while auto fire is shooting
-            boolean gateOpenNow = autoFiring
-                    || gamepad1.right_trigger > BiobuzzConstants.GATE_TRIGGER_THRESHOLD;
+            boolean gateOpenNow = autoFiring || manualGateOpen;
             robot.setGate(gateOpenNow);
             shooterGateOpen = gateOpenNow;
             robot.setShooterWheelRpm(shooterTargetRpm);
@@ -438,6 +458,12 @@ public class BiobuzzTankDrive extends LinearOpMode {
 
             telemetry.addData("Gate", gateOpenNow ? "OPEN" : "CLOSED");
             telemetry.addData("Auto Fire", autoFire.getStatus());
+            if (usingBumperAim) {
+                telemetry.addData("Shot spacing", shotSpacing.getStatus());
+                if (hiveTag != null) {
+                    telemetry.addData("Spacing tag", "%d | %.1f px", hiveTag.id, hiveTag.sizePx);
+                }
+            }
 
             if (pose != null) {
                 pose.addPoseTelemetry();
@@ -486,24 +512,39 @@ public class BiobuzzTankDrive extends LinearOpMode {
         }
     }
 
-    private double cameraShooterRpm(double presetRpm) {
-        shooterTagId = -1;
-        shooterTagSizePx = 0;
-        if (vision == null) return presetRpm;
-
-        // BIOBUZZ HIVE IDs are 30–37 for red and 38–45 for blue.
-        int firstTagId = BiobuzzAlliance.isRed() ? 30 : 38;
-        for (AprilTagSingleDetection tag : vision.pixelTags()) {
-            if (tag.id < firstTagId || tag.id >= firstTagId + 8) continue;
+    private static MeasuredTag largestTag(List<AprilTagSingleDetection> tags, int firstId, int count) {
+        AprilTagSingleDetection largest = null;
+        double largestSizePx = 0;
+        for (AprilTagSingleDetection tag : tags) {
+            if (tag.id < firstId || tag.id >= firstId + count) continue;
             double sizePx = BiobuzzVision.tagSizePx(tag);
-            if (Double.isFinite(sizePx) && sizePx > shooterTagSizePx) {
-                shooterTagId = tag.id;
-                shooterTagSizePx = sizePx;
+            if (Double.isFinite(sizePx) && sizePx > largestSizePx) {
+                largest = tag;
+                largestSizePx = sizePx;
             }
         }
-        if (shooterTagId < 0) return presetRpm;
+        return largest == null ? null
+                : new MeasuredTag(largest.id, largestSizePx, largest.frameAcquisitionNanoTime);
+    }
+
+    private double cameraShooterRpm(double presetRpm, MeasuredTag tag) {
+        shooterTagId = tag == null ? -1 : tag.id;
+        shooterTagSizePx = tag == null ? 0 : tag.sizePx;
+        if (tag == null) return presetRpm;
         // Round to 5 RPM so small changes in the measured corners do not change every command.
         return 5.0 * Math.round(BiobuzzShooterRpm.rpmForTagSize(shooterTagSizePx) / 5.0);
+    }
+
+    private static final class MeasuredTag {
+        final int id;
+        final double sizePx;
+        final long frameNs;
+
+        MeasuredTag(int id, double sizePx, long frameNs) {
+            this.id = id;
+            this.sizePx = sizePx;
+            this.frameNs = frameNs;
+        }
     }
 
     /** IMU yaw in degrees, counterclockwise positive (0 right after the IMU was reset). */

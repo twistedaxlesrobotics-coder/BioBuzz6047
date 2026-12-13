@@ -12,7 +12,7 @@ package org.firstinspires.ftc.teamcode;
 public class BiobuzzShooterRpm {
 
     // POLLEN shots measured on BioBuzz at 28 in and about 40 in from the HIVE.
-    private static final double NEAR_TAG_SIZE_PX = 38.7;
+    static final double NEAR_TAG_SIZE_PX = 38.7;
     private static final double FAR_TAG_SIZE_PX = 29.5;
     private static final double FAR_TAG_RPM = 2450.0;
     private static final double CAMERA_RPM_SCALE = 1.0;

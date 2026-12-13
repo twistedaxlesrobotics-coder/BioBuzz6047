@@ -25,6 +25,11 @@ public class BiobuzzAutoFire {
      * @param shooterReady true when the shooter wheel is at its target speed
      */
     public boolean update(int bumper, boolean cameraAimed, boolean shooterReady) {
+        return update(bumper, cameraAimed, true, shooterReady);
+    }
+
+    /** Some drive modes also verify the distance before starting a shot. */
+    boolean update(int bumper, boolean cameraAimed, boolean spacingReady, boolean shooterReady) {
         long nowMs = System.nanoTime() / 1000000L;
 
         // A new press (or a release) starts over
@@ -52,6 +57,8 @@ public class BiobuzzAutoFire {
         } else if (!done) {
             if (!cameraAimed) {
                 status = "waiting for camera aim";
+            } else if (!spacingReady) {
+                status = "waiting for shot distance";
             } else if (!shooterReady) {
                 status = "waiting for shooter speed";
             } else {
