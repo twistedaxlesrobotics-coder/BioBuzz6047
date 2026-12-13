@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode;
 
+import org.firstinspires.ftc.robotcore.external.Telemetry;
+
 import java.util.List;
 
 /**
@@ -18,7 +20,7 @@ import java.util.List;
  * - BLOCKED: the robot could not move toward the spot. Power is zero (brakes) until stop()/start().
  *
  * CAMERA STAGE: if a camera is given with setCamera(), THE CAMERA HAS PRIORITY. The AIM phase starts
- * turning from the odometry aim and switches to the camera as soon as it sees the hive on that side
+ * with a faster odometry turn and switches to gentler camera steering when it sees the hive on that side
  * (right or left, from the goal's X; the hive is picked by name). There is no limit on how far the
  * camera may differ from odometry. The camera reading gives the heading that puts the hive straight
  * behind the robot's centerline (the shooter), allowing for where the camera is mounted; the
@@ -52,6 +54,11 @@ public class BiobuzzSpotAim {
     private boolean relocking = true;
     private boolean aimed = false;
     private long settleStartMs = -1;
+    private double startHeadingDeg;
+    private double startErrorDeg;
+    private double aimErrorDeg;
+    // Keep the chosen turn direction through small heading fluctuations near exactly 180 degrees.
+    private static final double HALF_TURN_THRESHOLD_DEG = 177.0;
 
     // Camera stage (null = odometry only)
     private BiobuzzVision vision = null;
@@ -60,7 +67,6 @@ public class BiobuzzSpotAim {
     private double cameraTarget = 0;          // field heading the camera asks for
     private double cameraFromOdometry = 0;    // camera heading minus odometry heading, for telemetry
     private double seenFromX = 0, seenFromY = 0;
-    private double aimErrorDeg = 0;
     private long aimStartMs = 0;
     private String cameraNote = "looking";    // what the camera is doing, for telemetry
     private long lastCameraFrameNs = 0; // acquisition time of the most recent accepted frame
@@ -139,18 +145,22 @@ public class BiobuzzSpotAim {
         this.goalY = goalY;
 
         active = true;
-        phase = Phase.AIM;
-        aimed = false;
-        relocking = true;
-        settleStartMs = -1;
-        pivoting = false;
-        resetCameraStage(System.nanoTime() / 1000000L);
+        beginAim(System.nanoTime() / 1000000L);
 
         leftPower = 0;
         rightPower = 0;
     }
 
-    private void resetCameraStage(long nowMs) {
+    private void beginAim(long nowMs) {
+        phase = Phase.AIM;
+        aimed = false;
+        relocking = true;
+        settleStartMs = -1;
+        pivoting = false;
+        startHeadingDeg = pose.getHeading();
+        startErrorDeg = BiobuzzAutoDrive.normalizeDegrees(pinpointAimHeading() - startHeadingDeg);
+        aimErrorDeg = startErrorDeg;
+
         haveCameraTarget = false;
         cameraTargetVisible = false;
         lastCameraFrameNs = 0;
@@ -191,8 +201,17 @@ public class BiobuzzSpotAim {
                     return String.format("%s on CAMERA (%.1f deg error, %.1f deg from odometry) - %s",
                             lockState, aimErrorDeg, cameraFromOdometry, cameraNote);
                 }
-                return (aimed ? "LOCKED" : "AIMING") + " on odometry - camera: " + cameraNote;
+                return String.format("%s on PINPOINT (%.1f deg error) - camera: %s",
+                        aimed ? "LOCKED" : "AIMING", aimErrorDeg, cameraNote);
             default: return "BLOCKED (release to reset)";
+        }
+    }
+
+    void addTelemetry(Telemetry telemetry) {
+        telemetry.addData("Aim", getStatus());
+        if (active && phase == Phase.AIM) {
+            telemetry.addData("Aim start", "heading %.1f deg | error %+.1f deg",
+                    startHeadingDeg, startErrorDeg);
         }
     }
 
@@ -217,11 +236,7 @@ public class BiobuzzSpotAim {
         // Closest approach: past the spot and moving away from it, close enough to call it
         boolean passed = minDistance < 3.0 && distance > minDistance + 0.5;
         if (arrived || passed) {
-            phase = Phase.AIM;
-            relocking = true;
-            aimed = false;
-            settleStartMs = -1;
-            resetCameraStage(nowMs);
+            beginAim(nowMs);
             aim(nowMs);
             return;
         }
@@ -284,8 +299,7 @@ public class BiobuzzSpotAim {
 
     private void aim(long nowMs) {
         double h = pose.getHeading();
-        // The shooter is on the back of the robot, so the back must face the goal
-        double odometryTarget = BiobuzzAutoDrive.normalizeDegrees(bearingTo(goalX, goalY) + 180.0);
+        double odometryTarget = pinpointAimHeading();
 
         updateCameraTarget(odometryTarget);
 
@@ -299,7 +313,13 @@ public class BiobuzzSpotAim {
         }
 
         double target = haveCameraTarget ? cameraTarget : odometryTarget;
-        aimErrorDeg = BiobuzzAutoDrive.normalizeDegrees(target - h);
+        double error = BiobuzzAutoDrive.normalizeDegrees(target - h);
+        if (!haveCameraTarget && Math.abs(error) >= HALF_TURN_THRESHOLD_DEG
+                && Math.abs(aimErrorDeg) >= HALF_TURN_THRESHOLD_DEG) {
+            error = Math.copySign(Math.abs(error), aimErrorDeg);
+        }
+        aimErrorDeg = error;
+        double turnRate = pose.getTurnRateDegPerSec();
         boolean waitingForCamera = vision != null && BiobuzzConstants.CAM_AIM_ENABLED
                 && !haveCameraTarget && nowMs - aimStartMs < BiobuzzConstants.CAM_AIM_FALLBACK_MS;
         double tolerance = haveCameraTarget
@@ -315,26 +335,41 @@ public class BiobuzzSpotAim {
             relocking = true;
             aimed = false;
             settleStartMs = -1;
-            if (validError) {
-                pivot(aimErrorDeg);
-            } else {
-                setSides(0, 0);
-            }
+            double power = validError ? aimTurnPower(aimErrorDeg, turnRate) : 0;
+            setSides(power, -power);
             return;
         }
 
         relocking = false;
         setSides(0, 0);
-        if (haveCameraTarget) {
-            double turnRate = Math.abs(pose.getTurnRateDegPerSec());
-            if (!Double.isFinite(turnRate) || turnRate > BiobuzzConstants.CAM_AIM_SETTLE_MAX_DPS) {
-                settleStartMs = -1;
-                aimed = false;
-                return;
-            }
+        if (haveCameraTarget && (!Double.isFinite(turnRate)
+                || Math.abs(turnRate) > BiobuzzConstants.CAM_AIM_SETTLE_MAX_DPS)) {
+            settleStartMs = -1;
+            aimed = false;
+            return;
         }
         if (settleStartMs < 0) settleStartMs = nowMs;
         aimed = !waitingForCamera && nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS;
+    }
+
+    private double pinpointAimHeading() {
+        // The shooter is on the back of the robot.
+        return BiobuzzAutoDrive.normalizeDegrees(bearingTo(goalX, goalY) + 180.0);
+    }
+
+    private double aimTurnPower(double headingError, double turnRate) {
+        if (!Double.isFinite(turnRate)) return 0;
+
+        double kp = haveCameraTarget ? BiobuzzConstants.CAM_AIM_TURN_KP : BiobuzzConstants.AIM_TURN_KP;
+        double minPower = haveCameraTarget
+                ? BiobuzzConstants.CAM_AIM_TURN_MIN_POWER : BiobuzzConstants.AIM_TURN_MIN_POWER;
+        double maxPower = haveCameraTarget
+                ? BiobuzzConstants.CAM_AIM_TURN_MAX_POWER : BiobuzzConstants.AIM_TURN_MAX_POWER;
+        double direction = Math.signum(headingError);
+        // Use the measured turn rate so a change in camera target cannot spike the derivative.
+        double power = kp * Math.abs(headingError) - BiobuzzConstants.AIM_TURN_KD * direction * turnRate;
+        if (power <= 0) return 0; // Let motor BRAKE slow the turn before commanding more power.
+        return direction * Math.max(minPower, Math.min(maxPower, power));
     }
 
     /**

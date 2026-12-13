@@ -113,6 +113,12 @@ public class BiobuzzConstants {
     /** The aim must stay good this long before the controller buzzes "locked". */
     public static final long AIM_SETTLE_MS = 150;
 
+    /** Bumper aim before camera lock: power per degree of error and per degree/second of turn rate. */
+    public static final double AIM_TURN_KP = 0.018;
+    public static final double AIM_TURN_KD = 0.0025;
+    public static final double AIM_TURN_MIN_POWER = 0.12;
+    public static final double AIM_TURN_MAX_POWER = 0.70;
+
     // =========================================================
     //  FIELD DRIVE  (Biobuzz Field Drive OpMode)
     //  Starting values - tune on the robot. These are not final so the Field Drive Tuning OpMode
@@ -367,6 +373,11 @@ public class BiobuzzConstants {
 
     /** Maximum turn rate during the settling period before camera aim can fire. */
     public static final double CAM_AIM_SETTLE_MAX_DPS = 12.0;
+
+    /** Keep camera corrections gentler than the initial turn toward the hive. */
+    public static final double CAM_AIM_TURN_KP = 0.012;
+    public static final double CAM_AIM_TURN_MIN_POWER = 0.08;
+    public static final double CAM_AIM_TURN_MAX_POWER = 0.25;
 
     /** Fine adjustment of the camera aim for each side (degrees, positive turns right). Tune by shooting. */
     public static final double CAM_AIM_TRIM_LEFT_DEG = 0.0;

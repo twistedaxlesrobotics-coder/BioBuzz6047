@@ -444,7 +444,7 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
                 }
-                telemetry.addData("Aim", spotAim.getStatus());
+                spotAim.addTelemetry(telemetry);
             } else {
                 telemetry.addData("Pose", "Pinpoint not available");
             }

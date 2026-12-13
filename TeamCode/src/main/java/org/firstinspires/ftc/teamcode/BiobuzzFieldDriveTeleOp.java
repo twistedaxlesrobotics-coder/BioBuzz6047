@@ -342,7 +342,7 @@ public class BiobuzzFieldDriveTeleOp extends LinearOpMode {
                 if (relocalizer != null) {
                     relocalizer.addTelemetry(telemetry);
                 }
-                telemetry.addData("Aim", spotAim.getStatus());
+                spotAim.addTelemetry(telemetry);
                 telemetry.addData("Active Stick", fieldDrive.activeStick);
                 telemetry.addData("Target Heading", "%.1f%s", fieldDrive.targetHeading,
                         fieldDrive.targetFrozen ? " (frozen)" : "");
