@@ -19,11 +19,10 @@ import java.util.List;
  *   wherever it is. It never drives back to the spot.
  * - BLOCKED: the robot could not move toward the spot. Power is zero (brakes) until stop()/start().
  *
- * CAMERA STAGE: if a camera is given with setCamera(), THE CAMERA HAS PRIORITY. The AIM phase starts
- * with a faster odometry turn and switches to gentler camera steering when it sees the hive on that side
- * (right or left, from the goal's X; the hive is picked by name). There is no limit on how far the
- * camera may differ from odometry. The camera reading gives the heading that puts the hive straight
- * behind the robot's centerline (the shooter), allowing for where the camera is mounted; the
+ * CAMERA STAGE: if a camera is given with setCamera(), the AIM phase starts
+ * with a faster odometry turn. It switches to camera steering near alignment when it sees the hive
+ * on that side (right or left, from the goal's X; the hive is picked by name). The camera gives the
+ * heading that puts the hive behind the robot's centerline (the shooter), allowing for its mount; the
  * Pinpoint heading then drives the turn. Each picture is matched with the heading the robot had when
  * it was taken, so it works while turning. If the camera does not see the hive, the odometry aim is
  * used and getStatus() says why. Call track() every loop so the recent headings are known.
@@ -301,16 +300,12 @@ public class BiobuzzSpotAim {
         double h = pose.getHeading();
         double odometryTarget = pinpointAimHeading();
 
-        updateCameraTarget(odometryTarget);
-
         // A camera heading is only good from about where it was measured
         if (haveCameraTarget && Math.hypot(pose.getUncorrectedX() - seenFromX,
                 pose.getUncorrectedY() - seenFromY) > BiobuzzConstants.CAM_AIM_FORGET_MOVE_IN) {
-            haveCameraTarget = false;
-            relocking = true;
-            aimed = false;
-            settleStartMs = -1;
+            discardCameraTarget();
         }
+        updateCameraTarget(odometryTarget, h);
 
         double target = haveCameraTarget ? cameraTarget : odometryTarget;
         double error = BiobuzzAutoDrive.normalizeDegrees(target - h);
@@ -376,7 +371,7 @@ public class BiobuzzSpotAim {
      * Reads the camera and, if it sees the hive on this side, sets cameraTarget: the heading that
      * puts the hive straight behind the robot's centerline.
      */
-    private void updateCameraTarget(double odometryTarget) {
+    private void updateCameraTarget(double odometryTarget, double heading) {
         cameraTargetVisible = false;
         if (vision == null) {
             cameraNote = "camera not started";
@@ -390,8 +385,7 @@ public class BiobuzzSpotAim {
         int side = goalX < 0 ? BiobuzzRelocalizer.SIDE_LEFT : BiobuzzRelocalizer.SIDE_RIGHT;
         double trim = goalX < 0
                 ? BiobuzzConstants.CAM_AIM_TRIM_LEFT_DEG : BiobuzzConstants.CAM_AIM_TRIM_RIGHT_DEG;
-        // This alliance's hive on this side, picked by its exact name. Any picture of it counts,
-        // whatever its distance. BIOBUZZ has no single tags, only clusters.
+        // Find this alliance's hive on the selected side using its cluster name.
         boolean right = side == BiobuzzRelocalizer.SIDE_RIGHT;
         List<BiobuzzVision.Observation> seen = vision.observe();
         BiobuzzVision.Observation best = null;
@@ -412,18 +406,29 @@ public class BiobuzzSpotAim {
             cameraNote = "waiting for a fresh frame";
             return;
         }
+        if (best.frameAcquisitionNs < lastCameraFrameNs) return;
+        boolean sameFrame = best.frameAcquisitionNs == lastCameraFrameNs;
+        if (sameFrame && !haveCameraTarget) return;
+        double wanted = sameFrame ? cameraTarget
+                : headingToFace(best.tagRobotX, best.tagRobotY, headingAt(best.frameAcquisitionNs), trim);
+        double cameraError = Math.abs(BiobuzzAutoDrive.normalizeDegrees(wanted - heading));
+        double difference = BiobuzzAutoDrive.normalizeDegrees(wanted - odometryTarget);
+        double odometryError = Math.abs(BiobuzzAutoDrive.normalizeDegrees(odometryTarget - heading));
+        // Follow Pinpoint through the big turn. Once it reaches its target, allow a little extra
+        // camera correction if the estimated field position was off. Retain that limit after handoff.
+        double limit = haveCameraTarget || odometryError <= BiobuzzConstants.AIM_TOLERANCE_DEG
+                ? BiobuzzConstants.CAM_AIM_MAX_CORRECTION_DEG : BiobuzzConstants.CAM_AIM_HANDOFF_DEG;
+        if (!Double.isFinite(cameraError) || cameraError > limit) {
+            cameraNote = String.format("%s visible, %.1f deg off", best.key, cameraError);
+            discardCameraTarget();
+            return;
+        }
         cameraTargetVisible = true;
         cameraNote = "sees " + best.key;
-
-        // Keep the heading already calculated for this frame, even if the loop runs faster.
-        if (best.frameAcquisitionNs <= lastCameraFrameNs) return;
+        if (sameFrame) return;
         lastCameraFrameNs = best.frameAcquisitionNs;
 
-        double capturedHeading = headingAt(best.frameAcquisitionNs);
-        double wanted = headingToFace(best.tagRobotX, best.tagRobotY, capturedHeading, trim);
-        double difference = BiobuzzAutoDrive.normalizeDegrees(wanted - odometryTarget);
-
-        // The first time the camera takes over, turn right onto its heading
+        // Settle again when switching to a heading from the camera.
         if (!haveCameraTarget) {
             relocking = true;
             aimed = false;
@@ -434,6 +439,15 @@ public class BiobuzzSpotAim {
         cameraFromOdometry = difference;
         seenFromX = pose.getUncorrectedX();
         seenFromY = pose.getUncorrectedY();
+    }
+
+    private void discardCameraTarget() {
+        if (!haveCameraTarget) return;
+        haveCameraTarget = false;
+        cameraTargetVisible = false;
+        relocking = true;
+        aimed = false;
+        settleStartMs = -1;
     }
 
     /** The name the SDK gives the current alliance's hive on the asked side. */

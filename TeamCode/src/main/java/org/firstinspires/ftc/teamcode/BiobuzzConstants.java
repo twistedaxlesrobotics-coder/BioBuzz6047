@@ -345,10 +345,8 @@ public class BiobuzzConstants {
 
     // =========================================================
     //  CAMERA AIM  (final stage of the bumper aim)
-    //  THE CAMERA HAS PRIORITY. The aim starts turning from odometry, and as soon as the camera sees
-    //  the hive on that side, the camera sets the heading, however far off odometry says it should
-    //  be. It lines the SHOOTER (robot centerline) up on the hive; the camera's 3.5 inch offset from
-    //  the centerline is allowed for by CAM_MOUNT_X_IN.
+    //  Pinpoint handles the large turn. In the final alignment window, camera aim lines up the
+    //  shooter with the selected hive, accounting for the camera mount in CAM_MOUNT_X_IN.
     // =========================================================
 
     /**
@@ -366,6 +364,10 @@ public class BiobuzzConstants {
 
     /** Turn the camera stage of the aim on or off. Off = odometry only. */
     public static final boolean CAM_AIM_ENABLED = true;
+
+    /** Start fine aim within 8 degrees. Allow 12 once the Pinpoint or camera has lined up. */
+    public static final double CAM_AIM_HANDOFF_DEG = 8.0;
+    public static final double CAM_AIM_MAX_CORRECTION_DEG = 12.0;
 
     /** Stop turning inside this window, and resume only if the heading error grows past RELOCK. */
     public static final double CAM_AIM_TOLERANCE_DEG = 3.0;
