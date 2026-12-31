@@ -19,13 +19,10 @@ import java.util.List;
  *   wherever it is. It never drives back to the spot.
  * - BLOCKED: the robot could not move toward the spot. Power is zero (brakes) until stop()/start().
  *
- * CAMERA STAGE: if a camera is given with setCamera(), the AIM phase starts
- * with a faster odometry turn. It switches to camera steering near alignment when it sees the hive
- * on that side (right or left, from the goal's X; the hive is picked by name). The camera gives the
- * heading that puts the hive behind the robot's centerline (the shooter), allowing for its mount; the
- * Pinpoint heading then drives the turn. Each picture is matched with the heading the robot had when
- * it was taken, so it works while turning. If the camera does not see the hive, the odometry aim is
- * used and getStatus() says why. Call track() every loop so the recent headings are known.
+ * CAMERA AIM: the selected hive cluster's image center drives the turn target. The rear-facing
+ * camera tag center is brought to the calibrated image center; Pinpoint heading and turn rate
+ * provide feedback while the camera chooses the target. If the tag is not visible, aim waits.
+ * Call track() every loop so camera frames can be matched to the robot heading when captured.
  *
  * Field coordinates and heading convention are described in BiobuzzAutoDrive.
  */
@@ -351,7 +348,7 @@ public class BiobuzzSpotAim {
         return direction * Math.max(minPower, Math.min(maxPower, power));
     }
 
-    /** Reads the camera and sets the heading that points the front bumper at the hive. */
+    /** Reads the rear-facing camera and points the rear bumper at the hive. */
     private void updateCameraTarget() {
         cameraTargetVisible = false;
         if (vision == null) {
@@ -372,7 +369,7 @@ public class BiobuzzSpotAim {
         BiobuzzVision.Observation best = null;
         for (BiobuzzVision.Observation o : seen) {
             if (!o.cluster || !isSideHive(o.key, right)
-                    || !Double.isFinite(o.tagRobotX) || !Double.isFinite(o.tagRobotY)) continue;
+                    || !Double.isFinite(o.centerXpx)) continue;
             if (best == null || o.percentFound > best.percentFound) {
                 best = o;
             }
@@ -390,10 +387,14 @@ public class BiobuzzSpotAim {
         if (best.frameAcquisitionNs < lastCameraFrameNs) return;
         boolean sameFrame = best.frameAcquisitionNs == lastCameraFrameNs;
         if (sameFrame && !haveCameraTarget) return;
+        double pixelError = best.centerXpx - BiobuzzConstants.CAM_CX;
+        double cameraBearingDeg = Math.toDegrees(Math.atan2(pixelError, BiobuzzConstants.CAM_FX));
         double wanted = sameFrame ? cameraTarget
-                : headingToFace(best.tagRobotX, best.tagRobotY, headingAt(best.frameAcquisitionNs), trim);
+                : BiobuzzAutoDrive.normalizeDegrees(
+                        headingAt(best.frameAcquisitionNs) + cameraBearingDeg + trim);
         cameraTargetVisible = true;
-        cameraNote = "sees " + best.key;
+        cameraNote = String.format("sees %s at x %.0f px (center %.0f)",
+                best.key, best.centerXpx, BiobuzzConstants.CAM_CX);
         if (sameFrame) return;
         lastCameraFrameNs = best.frameAcquisitionNs;
 
@@ -438,13 +439,13 @@ public class BiobuzzSpotAim {
     }
 
     /**
-     * The field heading that puts a point straight ahead of the robot. The point is given
+     * The field heading that puts a point straight behind the robot. The point is given
      * relative to the robot center (right +, forward +), as seen when the robot had the given heading.
      */
     public static double headingToFace(double rightIn, double forwardIn, double heading, double trim) {
         double angle = Math.toDegrees(Math.atan2(rightIn, forwardIn));   // 0 ahead, + to the right
         return BiobuzzAutoDrive.normalizeDegrees(
-                heading + angle + trim);
+                heading + BiobuzzAutoDrive.normalizeDegrees(angle - 180.0) + trim);
     }
 
     /** The heading the robot had at a time in the recent past, from the headings track() recorded. */
