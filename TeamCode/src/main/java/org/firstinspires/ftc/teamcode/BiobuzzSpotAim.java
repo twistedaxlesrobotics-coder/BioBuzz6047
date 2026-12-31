@@ -519,8 +519,7 @@ public class BiobuzzSpotAim {
 
     /** Heading 0 faces +Y and 90 faces +X, so the bearing to a point is atan2(dx, dy). */
     private double bearingTo(double targetX, double targetY) {
-        return Math.toDegrees(Math.atan2(
-                targetX - pose.getFusedX(), targetY - pose.getFusedY()));
+        return Math.toDegrees(Math.atan2(targetX - pose.getX(), targetY - pose.getY()));
     }
 
     private void setSides(double left, double right) {

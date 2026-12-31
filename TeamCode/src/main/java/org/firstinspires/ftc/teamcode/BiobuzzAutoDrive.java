@@ -139,7 +139,6 @@ public class BiobuzzAutoDrive {
 
     private final LinearOpMode opMode;
     private final BiobuzzHardware robot;
-    private final DriveEncoderFusion driveEncoderFusion;
 
     /** The Pinpoint, exposed so test OpModes can read the raw sensor values. */
     public GoBildaPinpointDriver pinpoint;
@@ -162,7 +161,6 @@ public class BiobuzzAutoDrive {
     public BiobuzzAutoDrive(LinearOpMode opMode, BiobuzzHardware robot) {
         this.opMode = opMode;
         this.robot = robot;
-        this.driveEncoderFusion = new DriveEncoderFusion(robot);
     }
 
     /**
@@ -177,8 +175,6 @@ public class BiobuzzAutoDrive {
         pinpoint.resetPosAndIMU();   // zeroes the position and recalibrates the IMU
         opMode.sleep(PINPOINT_RESET_WAIT_MS);
         pinpoint.setPosition(new Pose2D(DistanceUnit.INCH, 0, 0, AngleUnit.DEGREES, 0));
-        pinpoint.update();
-        driveEncoderFusion.reset(pinpoint.getPosition(), startX + corrX, startY + corrY);
         update();
     }
 
@@ -244,14 +240,11 @@ public class BiobuzzAutoDrive {
         x = startX + corrX + px * c + py * s;
         y = startY + corrY - px * s + py * c;
         heading = normalizeDegrees(startHeading - ph);
-        driveEncoderFusion.update(p, heading);
     }
 
     public double getX() { return x; }
     public double getY() { return y; }
     public double getHeading() { return heading; }
-    public double getFusedX() { return driveEncoderFusion.getX(); }
-    public double getFusedY() { return driveEncoderFusion.getY(); }
 
     /** Turn rate in field coordinates, clockwise positive. */
     double getTurnRateDegPerSec() {
@@ -280,13 +273,6 @@ public class BiobuzzAutoDrive {
         opMode.telemetry.addData("X (in)", "%.1f", x);
         opMode.telemetry.addData("Y (in)", "%.1f", y);
         opMode.telemetry.addData("Heading (deg)", "%.1f", heading);
-        opMode.telemetry.addData("Fusion candidate (in)", "X %.1f, Y %.1f",
-                driveEncoderFusion.getX(), driveEncoderFusion.getY());
-        opMode.telemetry.addData("Forward delta (in)",
-                "Pinpoint %.3f | motors %.3f | diff %.3f",
-                driveEncoderFusion.getPinpointForwardDelta(),
-                driveEncoderFusion.getMotorForwardDelta(),
-                driveEncoderFusion.getForwardDifference());
     }
 
     // =========================================================
