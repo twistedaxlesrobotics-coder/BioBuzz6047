@@ -20,12 +20,6 @@ public final class DriveEncoderFusion {
     public static final double WHEEL_GEAR_TEETH = 36.0;
     public static final double COUNTS_PER_WHEEL_REV =
             MOTOR_COUNTS_PER_GEARBOX_OUTPUT_REV * WHEEL_GEAR_TEETH / MOTOR_PINION_TEETH;
-    private static final long CHECK_WINDOW_NS = 250_000_000L;
-    private static final double CORRECTION_ENTER_IN = 0.35;
-    private static final double CORRECTION_EXIT_IN = 0.15;
-    private static final double COMMAND_POWER_THRESHOLD = 0.20;
-    private static final double MOTION_THRESHOLD_IN = 0.08;
-    private static final double ROTATION_MOTION_THRESHOLD_DEG = 3.0;
 
     private final BiobuzzHardware robot;
     private boolean initialized;
@@ -35,14 +29,6 @@ public final class DriveEncoderFusion {
     private double fusedX, fusedY;
     private double lastMotorForward, lastPinpointForward, lastPinpointLeft;
     private double lastForwardDifference;
-    private long checkWindowStartNs;
-    private double windowMotorX, windowMotorY, windowPinpointX, windowPinpointY;
-    private double windowMotorWheelTravel, windowPinpointTravel, windowHeadingChange;
-    private double windowCommandPower, windowSamples;
-    private double lastDisagreementIn;
-    private int agreeingWindows;
-    private boolean usingPinpointCorrection;
-    private String motionStatus = "Waiting for movement";
 
     public DriveEncoderFusion(BiobuzzHardware robot) {
         this.robot = robot;
@@ -61,14 +47,7 @@ public final class DriveEncoderFusion {
         fusedY = fieldY;
         lastMotorForward = 0;
         lastPinpointForward = 0;
-        lastPinpointLeft = 0;
         lastForwardDifference = 0;
-        checkWindowStartNs = System.nanoTime();
-        clearWindow();
-        lastDisagreementIn = 0;
-        agreeingWindows = 0;
-        usingPinpointCorrection = false;
-        motionStatus = "Motor encoders (normal)";
         initialized = true;
     }
 
@@ -90,8 +69,6 @@ public final class DriveEncoderFusion {
         double inchesPerCount = (Math.PI * (WHEEL_DIAMETER_MM / 25.4))
                 / COUNTS_PER_WHEEL_REV;
         double motorForward = meanCounts * inchesPerCount;
-        double motorWheelTravel = (Math.abs(leftCounts) + Math.abs(rightCounts))
-                * 0.5 * inchesPerCount;
 
         double pinForward = pinpointPosition.getX(DistanceUnit.INCH) - prevPinpointForward;
         double pinLeft = pinpointPosition.getY(DistanceUnit.INCH) - prevPinpointLeft;
@@ -103,30 +80,8 @@ public final class DriveEncoderFusion {
 
         // Field heading is clockwise from +Y. Midpoint heading projects this
         // loop's forward travel along the robot's short turn arc.
-        double motorX = fusedForward * Math.sin(middleHeading);
-        double motorY = fusedForward * Math.cos(middleHeading);
-        double pinX = pinForward * Math.sin(middleHeading) + pinLeft * Math.cos(middleHeading);
-        double pinY = pinForward * Math.cos(middleHeading) - pinLeft * Math.sin(middleHeading);
-        if (usingPinpointCorrection) {
-            fusedX += pinX;
-            fusedY += pinY;
-        } else {
-            fusedX += motorX;
-            fusedY += motorY;
-        }
-
-        windowMotorX += motorX;
-        windowMotorY += motorY;
-        windowPinpointX += pinX;
-        windowPinpointY += pinY;
-        windowMotorWheelTravel += motorWheelTravel;
-        windowPinpointTravel += Math.hypot(pinForward, pinLeft);
-        windowHeadingChange += Math.abs(headingDelta);
-        windowCommandPower += (Math.abs(robot.tankLeftFront.getPower())
-                + Math.abs(robot.tankLeftBack.getPower())
-                + Math.abs(robot.tankRightFront.getPower())
-                + Math.abs(robot.tankRightBack.getPower())) / 4.0;
-        windowSamples += 1.0;
+        fusedX += fusedForward * Math.sin(middleHeading);
+        fusedY += fusedForward * Math.cos(middleHeading);
 
         lastMotorForward = motorForward;
         lastPinpointForward = pinForward;
@@ -139,66 +94,6 @@ public final class DriveEncoderFusion {
         prevPinpointForward = pinpointPosition.getX(DistanceUnit.INCH);
         prevPinpointLeft = pinpointPosition.getY(DistanceUnit.INCH);
         prevHeadingDegrees = headingDegrees;
-
-        evaluateWindow(System.nanoTime());
-    }
-
-    private void evaluateWindow(long nowNs) {
-        if (nowNs - checkWindowStartNs < CHECK_WINDOW_NS) return;
-
-        double dx = windowPinpointX - windowMotorX;
-        double dy = windowPinpointY - windowMotorY;
-        lastDisagreementIn = Math.hypot(dx, dy);
-        double meanPower = windowSamples > 0 ? windowCommandPower / windowSamples : 0;
-        boolean pinpointMoved = windowPinpointTravel >= MOTION_THRESHOLD_IN
-                || windowHeadingChange >= ROTATION_MOTION_THRESHOLD_DEG;
-        boolean motorWheelsMoved = windowMotorWheelTravel >= MOTION_THRESHOLD_IN;
-
-        if (meanPower >= COMMAND_POWER_THRESHOLD && !pinpointMoved && !motorWheelsMoved) {
-            motionStatus = "Powered, no movement: possible obstruction or stall";
-            agreeingWindows = 0;
-        } else if (!usingPinpointCorrection && lastDisagreementIn >= CORRECTION_ENTER_IN) {
-            // Motor movement already entered the candidate. Replace that whole
-            // window with Pinpoint-observed chassis movement to account for a bump,
-            // wheel slip, or another transient mismatch.
-            fusedX += dx;
-            fusedY += dy;
-            usingPinpointCorrection = true;
-            agreeingWindows = 0;
-            motionStatus = "Pinpoint correction: motion mismatch";
-        } else if (usingPinpointCorrection) {
-            if (lastDisagreementIn <= CORRECTION_EXIT_IN) {
-                agreeingWindows++;
-                if (agreeingWindows >= 2) {
-                    usingPinpointCorrection = false;
-                    agreeingWindows = 0;
-                    motionStatus = "Motor encoders: agreement restored";
-                } else {
-                    motionStatus = "Pinpoint correction: checking agreement";
-                }
-            } else {
-                agreeingWindows = 0;
-                motionStatus = "Pinpoint correction: motion mismatch";
-            }
-        } else {
-            motionStatus = motorWheelsMoved || pinpointMoved
-                    ? "Motor encoders: sources agree" : "Stopped";
-        }
-
-        checkWindowStartNs = nowNs;
-        clearWindow();
-    }
-
-    private void clearWindow() {
-        windowMotorX = 0;
-        windowMotorY = 0;
-        windowPinpointX = 0;
-        windowPinpointY = 0;
-        windowMotorWheelTravel = 0;
-        windowPinpointTravel = 0;
-        windowHeadingChange = 0;
-        windowCommandPower = 0;
-        windowSamples = 0;
     }
 
     private static double normalizeDegrees(double angle) {
@@ -212,6 +107,4 @@ public final class DriveEncoderFusion {
     public double getPinpointForwardDelta() { return lastPinpointForward; }
     public double getPinpointLeftDelta() { return lastPinpointLeft; }
     public double getForwardDifference() { return lastForwardDifference; }
-    public double getDisagreementIn() { return lastDisagreementIn; }
-    public String getMotionStatus() { return motionStatus; }
 }
