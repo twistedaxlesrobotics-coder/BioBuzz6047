@@ -290,6 +290,8 @@ public class BiobuzzAutoDrive {
                 driveEncoderFusion.getForwardDifference());
         opMode.telemetry.addData("Pinpoint lateral delta (in)", "%.3f (not integrated)",
                 driveEncoderFusion.getPinpointLeftDelta());
+        opMode.telemetry.addData("Motion check", "%s | delta %.2f in",
+                driveEncoderFusion.getMotionStatus(), driveEncoderFusion.getDisagreementIn());
     }
 
     // =========================================================
