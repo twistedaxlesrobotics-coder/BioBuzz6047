@@ -152,9 +152,11 @@ public class DriveEncoder24InCalibrationOpMode extends LinearOpMode {
             telemetry.addData("Status", reached ? "24 in encoder target reached" : "Timed out before target");
             telemetry.addData("Motor encoder travel (in)", "%.2f", encoderDistanceIn);
             telemetry.addData("Pinpoint forward travel (in)", "%.2f", pinpointForwardIn);
+            telemetry.addData("Forward difference (in)", "%.2f",
+                    encoderDistanceIn - pinpointForwardIn);
             if (ratioShown && Double.isFinite(ratio)) {
-                telemetry.addData("Pinpoint scale multiplier", "%.5f", ratio);
-                telemetry.addLine("Multiply Pinpoint forward distance by this value to match motor estimate.");
+                telemetry.addData("Diagnostic ratio (motor / Pinpoint)", "%.5f", ratio);
+                telemetry.addLine("Comparison only; motor-led pose does not apply this ratio.");
             } else if (ratioShown) {
                 telemetry.addLine("Ratio unavailable: Pinpoint forward travel was near zero.");
             } else {
