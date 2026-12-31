@@ -70,6 +70,8 @@ public class BiobuzzConstants {
 
     /** After a turn, the assist locks on only once the robot rotates slower than this (degrees per second). */
     public static final double STRAIGHT_ASSIST_SETTLE_DPS = 20.0;
+    /** Turn-power correction per degree/second while coasting out of a turn. */
+    public static final double STRAIGHT_ASSIST_BRAKE_KD = 0.004;
     public static final double STRAIGHT_ASSIST_MAX = 0.20;
 
     // =========================================================

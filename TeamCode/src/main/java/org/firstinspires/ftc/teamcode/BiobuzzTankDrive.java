@@ -313,17 +313,19 @@ public class BiobuzzTankDrive extends LinearOpMode {
                 drive = rampedDrive;
                 turn = rampedTurn;
 
-                // Gyro assist: hold the heading the robot had when you started driving straight.
-                // A positive error means the robot must turn right, which is a positive turn.
-                if (imu != null && wantStraight) {
-                    double heading = getImuHeading();
+                // Pinpoint assist: damp the released turn, then hold the heading reached.
+                // Positive turn rate is clockwise, so braking applies a negative turn.
+                if (pose != null && wantStraight) {
+                    double heading = pose.getHeading();
                     if (!straightHolding) {
-                        // After a turn, wait until the robot has stopped rotating before locking on,
-                        // so it holds the heading it ended up at, not one it was still swinging through
-                        double spin = imu.getRobotAngularVelocity(AngleUnit.DEGREES).zRotationRate;
-                        if (Math.abs(spin) < BiobuzzConstants.STRAIGHT_ASSIST_SETTLE_DPS) {
+                        double turnRate = pose.getTurnRateDegPerSec();
+                        if (Math.abs(turnRate) < BiobuzzConstants.STRAIGHT_ASSIST_SETTLE_DPS) {
                             straightHeading = heading;
                             straightHolding = true;
+                        } else {
+                            double brakeTurn = -BiobuzzConstants.STRAIGHT_ASSIST_BRAKE_KD * turnRate;
+                            turn += Math.max(-BiobuzzConstants.STRAIGHT_ASSIST_MAX,
+                                    Math.min(BiobuzzConstants.STRAIGHT_ASSIST_MAX, brakeTurn));
                         }
                     }
                     if (straightHolding) {
