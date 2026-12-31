@@ -193,12 +193,16 @@ public class BiobuzzVision {
             }
 
             o.frameAcquisitionNs = detection.frameAcquisitionNanoTime;
-            o.centerXpx = detection.center.x;
             o.range = detection.ftcPose.range;
             o.bearing = detection.ftcPose.bearing;
             o.camX = detection.ftcPose.x;
             o.camY = detection.ftcPose.y;
             o.camZ = detection.ftcPose.z;
+            // Cluster detections do not expose a pixel center. Project their SDK x/y pose
+            // through the calibrated intrinsics to estimate the cluster center in the image.
+            o.centerXpx = Double.isFinite(o.camY) && Math.abs(o.camY) > 1e-6
+                    ? BiobuzzConstants.CAM_CX + BiobuzzConstants.CAM_FX * o.camX / o.camY
+                    : Double.NaN;
 
             // The SDK gives the tag relative to the camera: x right, y straight out of the lens, z up.
             // Tilting the camera up by the tilt angle, the distance along the floor away from the
