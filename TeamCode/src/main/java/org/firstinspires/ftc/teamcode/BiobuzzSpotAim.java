@@ -136,7 +136,7 @@ public class BiobuzzSpotAim {
     }
 
     /**
-     * Aim only: pivot in place until the back of the robot faces the goal, from wherever the robot
+     * Aim only: pivot in place until the front bumper faces the goal, from wherever the robot
      * is, and hold that aim from the live pose. It never drives to a spot.
      */
     public void startAimOnly(double goalX, double goalY) {
@@ -348,8 +348,8 @@ public class BiobuzzSpotAim {
     }
 
     private double pinpointAimHeading() {
-        // The shooter is on the back of the robot.
-        return BiobuzzAutoDrive.normalizeDegrees(bearingTo(goalX, goalY) + 180.0);
+        // Heading points the front bumper toward the goal.
+        return BiobuzzAutoDrive.normalizeDegrees(bearingTo(goalX, goalY));
     }
 
     private double aimTurnPower(double headingError, double turnRate) {
