@@ -178,8 +178,7 @@ public class BiobuzzAutoDrive {
         opMode.sleep(PINPOINT_RESET_WAIT_MS);
         pinpoint.setPosition(new Pose2D(DistanceUnit.INCH, 0, 0, AngleUnit.DEGREES, 0));
         pinpoint.update();
-        driveEncoderFusion.reset(
-                pinpoint.getPosition(), startHeading, startX + corrX, startY + corrY);
+        driveEncoderFusion.reset(pinpoint.getPosition(), startX + corrX, startY + corrY);
         update();
     }
 
@@ -281,15 +280,13 @@ public class BiobuzzAutoDrive {
         opMode.telemetry.addData("X (in)", "%.1f", x);
         opMode.telemetry.addData("Y (in)", "%.1f", y);
         opMode.telemetry.addData("Heading (deg)", "%.1f", heading);
-        opMode.telemetry.addData("Motor-led candidate (in)", "X %.1f, Y %.1f",
+        opMode.telemetry.addData("Fusion candidate (in)", "X %.1f, Y %.1f",
                 driveEncoderFusion.getX(), driveEncoderFusion.getY());
         opMode.telemetry.addData("Forward delta (in)",
                 "Pinpoint %.3f | motors %.3f | diff %.3f",
                 driveEncoderFusion.getPinpointForwardDelta(),
                 driveEncoderFusion.getMotorForwardDelta(),
                 driveEncoderFusion.getForwardDifference());
-        opMode.telemetry.addData("Pinpoint lateral delta (in)", "%.3f (not integrated)",
-                driveEncoderFusion.getPinpointLeftDelta());
     }
 
     // =========================================================
