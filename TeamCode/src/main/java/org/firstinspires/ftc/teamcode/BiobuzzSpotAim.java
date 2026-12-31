@@ -56,16 +56,11 @@ public class BiobuzzSpotAim {
     private double startHeadingDeg;
     private double startErrorDeg;
     private double aimErrorDeg;
-    // Keep the chosen turn direction through small heading fluctuations near exactly 180 degrees.
-    private static final double HALF_TURN_THRESHOLD_DEG = 177.0;
-
-    // Camera stage (null = odometry only)
+    // Camera-only hive aim. Pinpoint supplies heading and turn-rate feedback.
     private BiobuzzVision vision = null;
     private boolean haveCameraTarget = false;
     private boolean cameraTargetVisible = false;
     private double cameraTarget = 0;          // field heading the camera asks for
-    private double cameraFromOdometry = 0;    // camera heading minus odometry heading, for telemetry
-    private double seenFromX = 0, seenFromY = 0;
     private long aimStartMs = 0;
     private String cameraNote = "looking";    // what the camera is doing, for telemetry
     private long lastCameraFrameNs = 0; // acquisition time of the most recent accepted frame
@@ -157,8 +152,8 @@ public class BiobuzzSpotAim {
         settleStartMs = -1;
         pivoting = false;
         startHeadingDeg = pose.getHeading();
-        startErrorDeg = BiobuzzAutoDrive.normalizeDegrees(pinpointAimHeading() - startHeadingDeg);
-        aimErrorDeg = startErrorDeg;
+        startErrorDeg = 0;
+        aimErrorDeg = 0;
 
         haveCameraTarget = false;
         cameraTargetVisible = false;
@@ -197,11 +192,10 @@ public class BiobuzzSpotAim {
             case AIM:
                 if (haveCameraTarget) {
                     String lockState = !aimed ? "AIMING" : isCameraAimed() ? "LOCKED" : "HOLDING";
-                    return String.format("%s on CAMERA (%.1f deg error, %.1f deg from odometry) - %s",
-                            lockState, aimErrorDeg, cameraFromOdometry, cameraNote);
+                    return String.format("%s on CAMERA (%.1f deg error) - %s",
+                            lockState, aimErrorDeg, cameraNote);
                 }
-                return String.format("%s on PINPOINT (%.1f deg error) - camera: %s",
-                        aimed ? "LOCKED" : "AIMING", aimErrorDeg, cameraNote);
+                return "WAITING FOR CAMERA - " + cameraNote;
             default: return "BLOCKED (release to reset)";
         }
     }
@@ -298,29 +292,24 @@ public class BiobuzzSpotAim {
 
     private void aim(long nowMs) {
         double h = pose.getHeading();
-        double odometryTarget = pinpointAimHeading();
+        updateCameraTarget();
 
-        // A camera heading is only good from about where it was measured
-        if (haveCameraTarget && Math.hypot(pose.getUncorrectedX() - seenFromX,
-                pose.getUncorrectedY() - seenFromY) > BiobuzzConstants.CAM_AIM_FORGET_MOVE_IN) {
-            discardCameraTarget();
+        if (!haveCameraTarget) {
+            // Camera aiming has no Pinpoint fallback. Wait for a usable AprilTag reading.
+            relocking = true;
+            aimed = false;
+            settleStartMs = -1;
+            aimErrorDeg = Double.NaN;
+            setSides(0, 0);
+            return;
         }
-        updateCameraTarget(odometryTarget, h);
 
-        double target = haveCameraTarget ? cameraTarget : odometryTarget;
+        double target = cameraTarget;
         double error = BiobuzzAutoDrive.normalizeDegrees(target - h);
-        if (!haveCameraTarget && Math.abs(error) >= HALF_TURN_THRESHOLD_DEG
-                && Math.abs(aimErrorDeg) >= HALF_TURN_THRESHOLD_DEG) {
-            error = Math.copySign(Math.abs(error), aimErrorDeg);
-        }
         aimErrorDeg = error;
         double turnRate = pose.getTurnRateDegPerSec();
-        boolean waitingForCamera = vision != null && BiobuzzConstants.CAM_AIM_ENABLED
-                && !haveCameraTarget && nowMs - aimStartMs < BiobuzzConstants.CAM_AIM_FALLBACK_MS;
-        double tolerance = haveCameraTarget
-                ? BiobuzzConstants.CAM_AIM_TOLERANCE_DEG : BiobuzzConstants.AIM_TOLERANCE_DEG;
-        double relockTolerance = haveCameraTarget
-                ? BiobuzzConstants.CAM_AIM_RELOCK_DEG : BiobuzzConstants.AIM_RELOCK_DEG;
+        double tolerance = BiobuzzConstants.CAM_AIM_TOLERANCE_DEG;
+        double relockTolerance = BiobuzzConstants.CAM_AIM_RELOCK_DEG;
 
         // Stop as soon as the error enters the window. Use a wider window after stopping so
         // small changes in the camera's estimate don't send the drivetrain back and forth.
@@ -344,12 +333,7 @@ public class BiobuzzSpotAim {
             return;
         }
         if (settleStartMs < 0) settleStartMs = nowMs;
-        aimed = !waitingForCamera && nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS;
-    }
-
-    private double pinpointAimHeading() {
-        // The shooter is on the back of the robot.
-        return BiobuzzAutoDrive.normalizeDegrees(bearingTo(goalX, goalY) + 180.0);
+        aimed = nowMs - settleStartMs >= BiobuzzConstants.AIM_SETTLE_MS;
     }
 
     private double aimTurnPower(double headingError, double turnRate) {
@@ -367,11 +351,8 @@ public class BiobuzzSpotAim {
         return direction * Math.max(minPower, Math.min(maxPower, power));
     }
 
-    /**
-     * Reads the camera and, if it sees the hive on this side, sets cameraTarget: the heading that
-     * puts the hive straight behind the robot's centerline.
-     */
-    private void updateCameraTarget(double odometryTarget, double heading) {
+    /** Reads the camera and sets the heading that points the front bumper at the hive. */
+    private void updateCameraTarget() {
         cameraTargetVisible = false;
         if (vision == null) {
             cameraNote = "camera not started";
@@ -411,18 +392,6 @@ public class BiobuzzSpotAim {
         if (sameFrame && !haveCameraTarget) return;
         double wanted = sameFrame ? cameraTarget
                 : headingToFace(best.tagRobotX, best.tagRobotY, headingAt(best.frameAcquisitionNs), trim);
-        double cameraError = Math.abs(BiobuzzAutoDrive.normalizeDegrees(wanted - heading));
-        double difference = BiobuzzAutoDrive.normalizeDegrees(wanted - odometryTarget);
-        double odometryError = Math.abs(BiobuzzAutoDrive.normalizeDegrees(odometryTarget - heading));
-        // Follow Pinpoint through the big turn. Once it reaches its target, allow a little extra
-        // camera correction if the estimated field position was off. Retain that limit after handoff.
-        double limit = haveCameraTarget || odometryError <= BiobuzzConstants.AIM_TOLERANCE_DEG
-                ? BiobuzzConstants.CAM_AIM_MAX_CORRECTION_DEG : BiobuzzConstants.CAM_AIM_HANDOFF_DEG;
-        if (!Double.isFinite(cameraError) || cameraError > limit) {
-            cameraNote = String.format("%s visible, %.1f deg off", best.key, cameraError);
-            discardCameraTarget();
-            return;
-        }
         cameraTargetVisible = true;
         cameraNote = "sees " + best.key;
         if (sameFrame) return;
@@ -436,18 +405,6 @@ public class BiobuzzSpotAim {
         }
         haveCameraTarget = true;
         cameraTarget = wanted;
-        cameraFromOdometry = difference;
-        seenFromX = pose.getUncorrectedX();
-        seenFromY = pose.getUncorrectedY();
-    }
-
-    private void discardCameraTarget() {
-        if (!haveCameraTarget) return;
-        haveCameraTarget = false;
-        cameraTargetVisible = false;
-        relocking = true;
-        aimed = false;
-        settleStartMs = -1;
     }
 
     /** The name the SDK gives the current alliance's hive on the asked side. */
@@ -481,13 +438,13 @@ public class BiobuzzSpotAim {
     }
 
     /**
-     * The field heading that puts a point straight behind the robot's centerline. The point is given
+     * The field heading that puts a point straight ahead of the robot. The point is given
      * relative to the robot center (right +, forward +), as seen when the robot had the given heading.
      */
     public static double headingToFace(double rightIn, double forwardIn, double heading, double trim) {
         double angle = Math.toDegrees(Math.atan2(rightIn, forwardIn));   // 0 ahead, + to the right
         return BiobuzzAutoDrive.normalizeDegrees(
-                heading + BiobuzzAutoDrive.normalizeDegrees(angle - 180.0) + trim);
+                heading + angle + trim);
     }
 
     /** The heading the robot had at a time in the recent past, from the headings track() recorded. */
